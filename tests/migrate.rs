@@ -15,6 +15,7 @@ mod tests {
     use crate::common;
     use crate::common::{Fixture, RunResult};
     use std::fs;
+    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -49,27 +50,6 @@ mod tests {
     /// every other file loses its comment-token glyphs. Generated-region PROSE keeps its
     /// glyphs: it was never notation the old scanner read (markdown counts HTML comments
     /// only), so `migrate` must not touch it — and `emit` re-renders it either way.
-    fn reverse(rel: &str, contents: &str) -> String {
-        if !rel.ends_with("AGENTS.md") {
-            return contents
-                .replace("※ ", &format!("{LANDMARK} "))
-                .replace("⊨ ", &format!("{CLAIM} "));
-        }
-        let mut out = String::new();
-        for line in contents.split_inclusive('\n') {
-            let reversed = if let Some(rest) = line.trim_start().strip_prefix("decided_by:") {
-                line.replace(rest, &rest.replace("§ ", "adr/"))
-            } else {
-                line.replace("anchor: ※ ", "anchor: lm:")
-                    .replace("<!-- @stele -->", &format!("{REGION_BEGIN} router -->"))
-                    .replace("<!-- @stele ", &format!("{REGION_BEGIN} "))
-                    .replace("<!-- @end -->", REGION_END)
-            };
-            out.push_str(&reversed);
-        }
-        out
-    }
-
     /// Every file under `root` as a repo-root-relative POSIX path, `.git/` excluded, sorted.
     fn walk(root: &Path) -> Vec<String> {
         fn visit(dir: &Path, base: &Path, out: &mut Vec<String>) {
@@ -103,7 +83,31 @@ mod tests {
         let mut reversed = Vec::new();
         for rel in walk(&fixture.root) {
             let before = fixture.read(&rel);
-            let after = reverse(&rel, &before);
+            // reverse(): node files lose glyphs in authored fields and region markers, others
+            // lose their comment-token glyphs
+            let after: String = if rel.ends_with("AGENTS.md") {
+                before
+                    .split_inclusive('\n')
+                    .map(|line| {
+                        line.trim_start().strip_prefix("decided_by:").map_or_else(
+                            || {
+                                line.replace("anchor: ※ ", "anchor: lm:")
+                                    .replace(
+                                        "<!-- @stele -->",
+                                        &format!("{REGION_BEGIN} router -->"),
+                                    )
+                                    .replace("<!-- @stele ", &format!("{REGION_BEGIN} "))
+                                    .replace("<!-- @end -->", REGION_END)
+                            },
+                            |rest| line.replace(rest, &rest.replace("§ ", "adr/")),
+                        )
+                    })
+                    .collect()
+            } else {
+                before
+                    .replace("※ ", &format!("{LANDMARK} "))
+                    .replace("⊨ ", &format!("{CLAIM} "))
+            };
             if after != before {
                 fixture.write(&rel, &after);
                 reversed.push(rel);
@@ -245,17 +249,17 @@ mod tests {
                 "<!-- @stele --><!-- @end -->\n",
             ),
         ];
-        for (name, before, _) in &cases {
-            fixture.write(&format!("{name}/AGENTS.md"), before);
+        for case in &cases {
+            fixture.write(&format!("{}/AGENTS.md", case.0), &case.1);
         }
         fixture.commit("one node file per region-marker form");
 
         let migrate = fixture.run(&["migrate"]);
         assert_eq!(migrate.code, 0, "{}", migrate.combined());
-        for (name, _, expected) in &cases {
+        for &(name, _, expected) in &cases {
             assert_eq!(
                 fixture.read(&format!("{name}/AGENTS.md")),
-                *expected,
+                expected,
                 "{name}"
             );
         }
@@ -311,19 +315,6 @@ mod tests {
     }
 
     // ─── 8. undercover (§3.5) ────────────────────────────────────────────────────
-
-    /// Run the binary in `dir`, the way the undercover suite does (only `git` is spawned, so
-    /// the inherited PATH suffices).
-    fn run_in(dir: &Path, args: &[&str]) -> RunResult {
-        let out = common::isolate_git(Command::new(common::BIN).args(args).current_dir(dir))
-            .output()
-            .expect("spawn stele");
-        RunResult {
-            code: out.status.code().expect("stele terminated by signal"),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        }
-    }
 
     #[test]
     fn undercover_migrates_the_overlay_and_the_work_tree_without_leaking() {
@@ -402,7 +393,21 @@ mod tests {
         &format!("```stele\nkind: container\npurpose: apps\n```\n\n{REGION_BEGIN} router -->\n{REGION_END}\n"),
     );
 
-        let migrate = run_in(&fixture.path("apps/web"), &["migrate"]);
+        // run in the work tree, the way the undercover suite does (only git is spawned)
+        let migrate = {
+            let output = common::isolate_git(
+                Command::new(common::BIN)
+                    .arg("migrate")
+                    .current_dir(fixture.path("apps/web")),
+            )
+            .output()
+            .expect("spawn stele");
+            RunResult {
+                code: output.status.code().expect("stele terminated by signal"),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            }
+        };
         assert_eq!(migrate.code, 0, "{}", migrate.combined());
         assert!(
             fixture
@@ -448,8 +453,8 @@ mod tests {
         fixture.write("AGENTS.md", "# root\n\n```stele\nkind: system\n```\n");
         fixture.write("real.md", &format!("<!-- {LANDMARK} foo -->\n"));
         fixture.write("v2/a.md", "hi\n");
-        std::os::unix::fs::symlink("real.md", fixture.path("link.md")).unwrap();
-        std::os::unix::fs::symlink("v2", fixture.path("current")).unwrap();
+        symlink("real.md", fixture.path("link.md")).unwrap();
+        symlink("v2", fixture.path("current")).unwrap();
         fixture.git(&["init", "-q", "vendor/chart.js"]);
         let sub = [
             "-C",
@@ -510,7 +515,7 @@ mod tests {
             .as_array()
             .expect("rewrote array")
             .iter()
-            .map(|v| v.as_str().expect("path").to_owned())
+            .map(|value| value.as_str().expect("path").to_owned())
             .collect();
         assert_eq!(listed, REVERSED_FILES);
     }

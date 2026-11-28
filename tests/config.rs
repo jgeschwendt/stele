@@ -8,8 +8,10 @@ mod common;
 mod tests {
     use crate::common::Fixture;
     use serde_json::Value;
+    use std::fs;
     use stele::config::{self, AssertionClass};
-    use stele::model::ExitCode;
+    use stele::model::{ExitCode, SteleError};
+    use tempfile::TempDir;
 
     // ─── §3.4 loader: defaults, overrides, strictness ─────────────────────────────
 
@@ -25,14 +27,11 @@ mod tests {
             ["node_modules", "_build", "deps", "target"]
         );
         assert_eq!(config.budget.claude_root, 2000);
-        assert_eq!(config.budget.codex_cap, 32768);
+        assert_eq!(config.budget.codex_cap, 0x8000);
         assert_eq!(config.freshness.churn_threshold, None);
         assert_eq!(config.freshness.enforced_leash, None);
         assert!(config.freshness.node.is_empty());
-        assert_eq!(
-            config.check.disable,
-            [] as [stele::config::AssertionClass; 0]
-        );
+        assert_eq!(config.check.disable, Vec::new());
     }
 
     // A present config with every knob set — including a per-node freshness override (its
@@ -40,7 +39,7 @@ mod tests {
     // typed values (SPEC §3.4).
     #[test]
     fn overrides_parse_into_typed_values() {
-        let config = load_str(
+        let dir = write_config(
             "[exhaustiveness]\n\
          depth = 3\n\
          exclude = [\"dist\"]\n\
@@ -55,6 +54,7 @@ mod tests {
          [check]\n\
          disable = [\"freshness\", \"liveness\"]\n",
         );
+        let config = config::load(dir.path()).expect("well-formed config");
 
         assert_eq!(config.exhaustiveness.depth, 3);
         assert_eq!(config.exhaustiveness.exclude, ["dist"]);
@@ -175,28 +175,25 @@ mod tests {
         assert!(
             envelope["data"]["error"]["message"]
                 .as_str()
-                .is_some_and(|m| m.contains("run stele build")),
+                .is_some_and(|message| message.contains("run stele build")),
             "{envelope}"
         );
     }
 
     // ─── helpers ──────────────────────────────────────────────────────────────────
 
-    /// Load a config from a literal TOML body written into a temp `.stele/config.toml`.
-    fn load_str(body: &str) -> config::Config {
-        load_result(body).expect("well-formed config")
-    }
-
-    fn load_str_err(body: &str) -> stele::model::SteleError {
-        load_result(body).expect_err("expected an input error")
-    }
-
-    fn load_result(body: &str) -> stele::model::Result<config::Config> {
+    /// A temp repo whose `.stele/config.toml` holds the literal TOML `body`.
+    fn write_config(body: &str) -> TempDir {
         let dir = tempfile::tempdir().expect("temp dir");
         let stele_dir = dir.path().join(".stele");
-        std::fs::create_dir_all(&stele_dir).expect("create .stele");
-        std::fs::write(stele_dir.join("config.toml"), body).expect("write config");
-        config::load(dir.path())
+        fs::create_dir_all(&stele_dir).expect("create .stele");
+        fs::write(stele_dir.join("config.toml"), body).expect("write config");
+        dir
+    }
+
+    /// Load a config that must be rejected, returning the input error.
+    fn load_str_err(body: &str) -> SteleError {
+        config::load(write_config(body).path()).expect_err("expected an input error")
     }
 
     /// Parse `stdout` as exactly one JSON object (the §5.3 "exactly one JSON object on
@@ -208,7 +205,7 @@ mod tests {
             "expected exactly one JSON object, got multiple lines: {stdout:?}"
         );
         let value: Value = serde_json::from_str(trimmed)
-            .unwrap_or_else(|e| panic!("stdout is not valid JSON ({e}): {stdout:?}"));
+            .unwrap_or_else(|error| panic!("stdout is not valid JSON ({error}): {stdout:?}"));
         assert!(value.is_object(), "envelope is not a JSON object: {value}");
         value
     }

@@ -12,7 +12,7 @@ mod tests {
     use crate::common::Fixture;
     use std::fs;
     use stele::anchors::digest_for_claim;
-    use stele::lock::{self, LockClaim};
+    use stele::lock;
 
     const LOCK_PATH: &str = ".stele/graph.lock";
     /// The acme node whose `refund-cap` claim binds `changeset/2` (EXAMPLE 8.4).
@@ -20,6 +20,31 @@ mod tests {
     /// The `changeset/2` body as authored in the acme fixture (the digested region).
     const CHANGESET_BODY: &str =
         "    refund\n    |> cast(attrs, @castable_fields)\n    |> validate_refund_cap()";
+    /// An elixir module whose `# ※ <slug>` landmark comment for `cap` (line 4) immediately
+    /// precedes `def changeset/1` past an intervening `@doc` and blank scope. `other/1` and the
+    /// `@castable_fields` attribute sit OUTSIDE the bound region.
+    const ELIXIR: &str = "\
+defmodule M do
+  @castable_fields [:a, :b]
+
+  # ※ cap
+  @doc \"the cap changeset\"
+  def changeset(attrs) do
+    attrs |> cast(@castable_fields)
+  end
+
+  def other(y) do
+    y + 1
+  end
+end
+";
+    /// A top-level landmark with no definition after it and no enclosing named node.
+    const TOP_LEVEL: &str = "\
+const A: u32 = 1;
+const B: u32 = 2;
+
+// ※ tail
+";
 
     // ─── (a)/(b): through the real binary, diffing lock digests ───────────────────
 
@@ -76,25 +101,6 @@ mod tests {
 
     // ─── (c)/(d) + binding rules: unit over digest_for_claim ──────────────────────
 
-    /// An elixir module whose `# ※ <slug>` landmark comment for `cap` (line 4) immediately
-    /// precedes `def changeset/1` past an intervening `@doc` and blank scope. `other/1` and the
-    /// `@castable_fields` attribute sit OUTSIDE the bound region.
-    const ELIXIR: &str = "\
-defmodule M do
-  @castable_fields [:a, :b]
-
-  # ※ cap
-  @doc \"the cap changeset\"
-  def changeset(attrs) do
-    attrs |> cast(@castable_fields)
-  end
-
-  def other(y) do
-    y + 1
-  end
-end
-";
-
     /// (c) A comment added inside the bound region does not change the digest (§4.5:
     /// comment subtrees are dropped from the serialization).
     #[test]
@@ -119,10 +125,10 @@ end
             ("m.ts", "function f() { return S; }\n"),
             ("m.ex", "def f, do: S\n"),
         ] {
-            let digest = |s| {
+            let digest = |literal| {
                 digest_inline(
                     name,
-                    &template.replace('S', s),
+                    &template.replace('S', literal),
                     &format!("{name}#f"),
                     &format!("{name}:1"),
                 )
@@ -264,7 +270,7 @@ end
                 "{ 2; }",
             ),
         ] {
-            let digest = |src: &str| digest_inline(name, src, "※ note", &format!("{name}:1"));
+            let digest = |text: &str| digest_inline(name, text, "※ note", &format!("{name}:1"));
             assert_ne!(digest(src), digest(&src.replace(from, to)), "{src}");
             let sibling = src.replace('1', "2");
             assert_eq!(digest(src) == digest(&sibling), from == "{}", "{src}");
@@ -315,12 +321,6 @@ fn other(b: u32) -> u32 {
 
         // Tier 2: top-level landmark on line 4, no definition after it, no enclosing
         // named node → the whole file.
-        const TOP_LEVEL: &str = "\
-const A: u32 = 1;
-const B: u32 = 2;
-
-// ※ tail
-";
         let file_base = rust_landmark_digest(TOP_LEVEL, 4).unwrap();
         assert!(is_sha256_hex(&file_base));
 
@@ -372,21 +372,17 @@ fn beta(b: u32) -> u32 {
     /// claim is missing or its digest is null (both are regressions this suite guards).
     fn refund_cap_digest(fixture: &Fixture) -> String {
         let lock = lock::parse_lock(&fixture.read(LOCK_PATH)).expect("acme lock parses");
-        let claim = billing_refund_cap(&lock.nodes[BILLING].claims);
-        claim
+        lock.nodes[BILLING]
+            .claims
+            .iter()
+            .find(|candidate| candidate.id == "refund-cap")
+            .expect("billing declares refund-cap")
             .verified
             .as_ref()
             .expect("refund-cap is resolved, so verified is stamped")
             .digest
             .clone()
             .expect("elixir is parseable, so digest is non-null")
-    }
-
-    fn billing_refund_cap(claims: &[LockClaim]) -> &LockClaim {
-        claims
-            .iter()
-            .find(|c| c.id == "refund-cap")
-            .expect("billing declares refund-cap")
     }
 
     /// The digest of `※ cap` (landmark on line 4) over an inline elixir `m.ex`.
@@ -411,11 +407,12 @@ fn beta(b: u32) -> u32 {
         digest_for_claim(dir.path(), anchor, resolved).unwrap()
     }
 
-    /// Whether `s` is 64 lowercase hex characters (a sha256 digest, §4.5).
-    fn is_sha256_hex(s: &str) -> bool {
+    /// Whether `text` is 64 lowercase hex characters (a sha256 digest, §4.5).
+    fn is_sha256_hex(text: &str) -> bool {
         const SHA256_HEX_LEN: usize = 64;
-        s.len() == SHA256_HEX_LEN
-            && s.chars()
-                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        text.len() == SHA256_HEX_LEN
+            && text
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
     }
 }

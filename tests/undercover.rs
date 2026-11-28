@@ -11,8 +11,37 @@ mod common;
 mod tests {
     use crate::common;
     use crate::common::{Fixture, GroveFixture, RunResult, grove_root};
+    use std::fs;
     use std::path::Path;
     use std::process::Command;
+
+    /// The overlay root system node for a grove fixture: a claim anchored at the seed's
+    /// `※ app-core` landmark (§4.5, for the per-worktree freshness split) plus an empty router
+    /// region for `emit`. Written into the shared overlay at the graph home.
+    const GROVE_OVERLAY_ROOT: &str = "# root
+
+```stele
+kind: system
+purpose: undercover grove root
+invariants:
+  - claim: hello stays a pure greeting
+    anchor: ※ app-core
+```
+
+<!-- @stele -->
+<!-- @end -->
+";
+
+    /// Authored block for the twin-equivalence test: identical node ids, kinds, and purposes
+    /// whether declared as tracked tree files or overlay sources.
+    const TWIN_APPS: &str = "# apps\n\n```stele\nkind: container\npurpose: twin apps\n```\n";
+
+    /// Twin-equivalence block for the `packages` container (see [`TWIN_APPS`]).
+    const TWIN_PACKAGES: &str =
+        "# packages\n\n```stele\nkind: container\npurpose: twin packages\n```\n";
+
+    /// Twin-equivalence block for the root system node (see [`TWIN_APPS`]).
+    const TWIN_ROOT: &str = "# root\n\n```stele\nkind: system\npurpose: twin root\n```\n";
 
     /// Run the built binary in an arbitrary directory (a linked worktree the [`Fixture`] does
     /// not own), capturing status + both streams. The read/build verbs exercised here spawn only
@@ -184,14 +213,12 @@ mod tests {
         let fixture = committed_two_dir_repo();
         let info = fixture.path(".git/info");
         // Make `.git/info` unwritable, so the exclude write (the FIRST filesystem effect) fails.
-        std::fs::set_permissions(&info, std::fs::Permissions::from_mode(0o555))
-            .expect("chmod info");
+        fs::set_permissions(&info, fs::Permissions::from_mode(0o555)).expect("chmod info");
 
         let init = fixture.run(&["init", "--undercover"]);
 
         // Restore write perms first so TempDir cleanup can remove the tree regardless of assertions.
-        std::fs::set_permissions(&info, std::fs::Permissions::from_mode(0o755))
-            .expect("restore info");
+        fs::set_permissions(&info, fs::Permissions::from_mode(0o755)).expect("restore info");
 
         assert_ne!(init.code, 0, "init must fail:\n{}", init.combined());
         // No marker, no overlay — nothing was written before the exclude install failed.
@@ -284,7 +311,7 @@ mod tests {
         let build = fixture.run(&["build"]);
         assert_eq!(build.code, 3, "{}", build.combined());
         assert_eq!(fixture.read(".git/info/exclude"), block);
-        std::fs::remove_dir_all(fixture.path(".steleignore")).unwrap();
+        fs::remove_dir_all(fixture.path(".steleignore")).unwrap();
 
         // An overlay root that is not a directory, or an unreadable exclude, is exit 3 naming it.
         for (held, plant, says) in [
@@ -292,16 +319,16 @@ mod tests {
             (".git/info/exclude", ".git/info/exclude/x", "read "),
         ] {
             let path = fixture.path(held);
-            std::fs::remove_dir_all(&path)
-                .or_else(|_| std::fs::remove_file(&path))
+            fs::remove_dir_all(&path)
+                .or_else(|_| fs::remove_file(&path))
                 .unwrap();
             fixture.write(plant, "");
-            let build = fixture.run(&["build"]);
-            assert_eq!(build.code, 3, "{plant}: {}", build.combined());
+            let rebuilt = fixture.run(&["build"]);
+            assert_eq!(rebuilt.code, 3, "{plant}: {}", rebuilt.combined());
             assert!(
-                build.stderr.starts_with(says) && build.stderr.contains(&format!("/{held}: ")),
+                rebuilt.stderr.starts_with(says) && rebuilt.stderr.contains(&format!("/{held}: ")),
                 "{plant}: {}",
-                build.stderr
+                rebuilt.stderr
             );
         }
     }
@@ -648,10 +675,7 @@ mod tests {
         // A linked worktree off the main checkout (Fixtures are real git repos, §common).
         let wt_home = tempfile::tempdir().expect("worktree temp dir");
         let wt_path = wt_home.path().join("feature");
-        git_stdout(
-            &fixture,
-            &["worktree", "add", wt_path.to_str().expect("utf-8 path")],
-        );
+        fixture.git(&["worktree", "add", wt_path.to_str().expect("utf-8 path")]);
 
         // The queries run from the WORKTREE, but resolve the graph home (the main checkout).
         let root = run_in(&wt_path, &["root"]);
@@ -678,10 +702,7 @@ mod tests {
 
         let wt_home = tempfile::tempdir().expect("worktree temp dir");
         let wt_path = wt_home.path().join("feature");
-        git_stdout(
-            &fixture,
-            &["worktree", "add", wt_path.to_str().expect("utf-8 path")],
-        );
+        fixture.git(&["worktree", "add", wt_path.to_str().expect("utf-8 path")]);
 
         let emit = run_in(&wt_path, &["emit"]);
         assert_eq!(emit.code, 0, "emit from worktree:\n{}", emit.combined());
@@ -696,7 +717,7 @@ mod tests {
 
         // Assert by RESOLVING (not by exact string): the import path, joined onto the worktree
         // root, canonicalizes to the overlay root node at the home.
-        let content = std::fs::read_to_string(&shim).expect("read shim");
+        let content = fs::read_to_string(&shim).expect("read shim");
         let rel = content.trim().trim_start_matches('@');
         let resolved = wt_path.join(rel).canonicalize().expect("resolve import");
         let overlay = fixture
@@ -711,41 +732,24 @@ mod tests {
 
     // ─── Phase 5: grove-root (bare-root worktree) layout + the remaining matrix (§3.5) ───
 
-    /// The overlay root system node for a grove fixture: a claim anchored at the seed's
-    /// `※ app-core` landmark (§4.5, for the per-worktree freshness split) plus an empty router
-    /// region for `emit`. Written into the shared overlay at the graph home.
-    const GROVE_OVERLAY_ROOT: &str = "# root
-
-```stele
-kind: system
-purpose: undercover grove root
-invariants:
-  - claim: hello stays a pure greeting
-    anchor: ※ app-core
-```
-
-<!-- @stele -->
-<!-- @end -->
-";
-
     /// A grove fixture with the overlay authored and the shared private graph compiled from the
     /// `.trunk` worktree: `init --undercover` → author overlay root → `build`. The watermark is
     /// `.trunk`'s HEAD, which both worktrees share at this point.
     fn grove_built() -> GroveFixture {
-        let g = grove_root();
-        let init = g.run_from(&g.trunk, &["init", "--undercover"]);
+        let grove = grove_root();
+        let init = grove.run_from(&grove.trunk, &["init", "--undercover"]);
         assert_eq!(init.code, 0, "init --undercover:\n{}", init.combined());
-        g.write_home(".stele/tree/AGENTS.md", GROVE_OVERLAY_ROOT);
-        let build = g.run_from(&g.trunk, &["build"]);
+        grove.write_home(".stele/tree/AGENTS.md", GROVE_OVERLAY_ROOT);
+        let build = grove.run_from(&grove.trunk, &["build"]);
         assert_eq!(build.code, 0, "build:\n{}", build.combined());
-        g
+        grove
     }
 
     /// Canonicalize a shim's `@`-import (read from `shim`, joined onto `work`) and the overlay
     /// root at `home`, asserting the import resolves to it (§3.5 — assert by resolution, never by
     /// exact string, so both the same-checkout and worktree relpaths pass the same check).
     fn assert_shim_resolves(shim: &Path, work: &Path, home_overlay: &Path) {
-        let content = std::fs::read_to_string(shim).expect("read shim");
+        let content = fs::read_to_string(shim).expect("read shim");
         let rel = content.trim().trim_start_matches('@');
         let resolved = work.join(rel).canonicalize().expect("resolve shim import");
         let overlay = home_overlay
@@ -763,82 +767,86 @@ invariants:
     // back to the overlay, and `git status` stays byte-clean in the work tree.
     #[test]
     fn grove_root_round_trip() {
-        let g = grove_root();
+        let grove = grove_root();
 
         // init --undercover from the .trunk worktree.
-        let init = g.run_from(&g.trunk, &["init", "--undercover"]);
+        let init = grove.run_from(&grove.trunk, &["init", "--undercover"]);
         assert_eq!(init.code, 0, "init:\n{}", init.combined());
         // Marker + overlay at the home (root/), NOT inside the work tree.
         assert!(
-            g.home_path(".stele/undercover").exists(),
+            grove.home_path(".stele/undercover").exists(),
             "marker not at the home"
         );
         assert!(
-            g.home_path(".stele/tree/AGENTS.md").exists(),
+            grove.home_path(".stele/tree/AGENTS.md").exists(),
             "overlay root not at the home"
         );
         assert!(
-            !g.trunk.join(".stele").exists(),
+            !grove.trunk.join(".stele").exists(),
             ".stele leaked into the .trunk work tree"
         );
         // The exclude block lives in the bare common dir (root/.git), shared by every worktree.
         let exclude =
-            std::fs::read_to_string(g.home_path(".git/info/exclude")).expect("read exclude");
+            fs::read_to_string(grove.home_path(".git/info/exclude")).expect("read exclude");
         assert!(
             exclude.contains("# stele:begin undercover") && exclude.contains("/CLAUDE.local.md"),
             "exclude block missing:\n{exclude}"
         );
 
         // Author the overlay root, then compile + materialize the shared private graph from .trunk.
-        g.write_home(".stele/tree/AGENTS.md", GROVE_OVERLAY_ROOT);
-        let build = g.run_from(&g.trunk, &["build"]);
+        grove.write_home(".stele/tree/AGENTS.md", GROVE_OVERLAY_ROOT);
+        let build = grove.run_from(&grove.trunk, &["build"]);
         assert_eq!(build.code, 0, "build:\n{}", build.combined());
-        let emit = g.run_from(&g.trunk, &["emit"]);
+        let emit = grove.run_from(&grove.trunk, &["emit"]);
         assert_eq!(emit.code, 0, "emit:\n{}", emit.combined());
-        let freeze = g.run_from(&g.trunk, &["check", "--freeze"]);
+        let freeze = grove.run_from(&grove.trunk, &["check", "--freeze"]);
         assert_eq!(freeze.code, 0, "check --freeze:\n{}", freeze.combined());
 
         // Lock, indexes, baseline, and rendered regions all live at the shared home — never in the
         // work tree.
         assert!(
-            g.home_path(".stele/freeze.json").exists(),
+            grove.home_path(".stele/freeze.json").exists(),
             "freeze baseline not at the home"
         );
         assert!(
-            g.home_path(".stele/graph.lock").exists(),
+            grove.home_path(".stele/graph.lock").exists(),
             "lock not at the home"
         );
         assert!(
-            g.home_path(".stele/index/invariants.md").exists(),
+            grove.home_path(".stele/index/invariants.md").exists(),
             "index not at the home"
         );
         assert!(
-            !g.trunk.join(".stele").exists(),
+            !grove.trunk.join(".stele").exists(),
             "build/emit/freeze leaked .stele into the work tree"
         );
 
         // The single materialized file: CLAUDE.local.md in .trunk, resolving to the overlay root.
         assert_shim_resolves(
-            &g.trunk.join("CLAUDE.local.md"),
-            &g.trunk,
-            &g.home_path(".stele/tree/AGENTS.md"),
+            &grove.trunk.join("CLAUDE.local.md"),
+            &grove.trunk,
+            &grove.home_path(".stele/tree/AGENTS.md"),
         );
 
         // check is clean and the work tree stays byte-clean (the leak invariant).
-        let check = g.run_from(&g.trunk, &["check"]);
+        let check = grove.run_from(&grove.trunk, &["check"]);
         assert_eq!(check.code, 0, "check:\n{}", check.combined());
-        assert_eq!(g.status(&g.trunk), "", "grove round trip left .trunk dirty");
+        assert_eq!(
+            grove.status(&grove.trunk),
+            "",
+            "grove round trip left .trunk dirty"
+        );
     }
 
     // One graph serves every worktree: after building from .trunk, the second worktree queries the
     // SAME private graph with no build of its own, and `emit` from it lands the shim in its own root.
     #[test]
     fn grove_root_worktree_shares_graph() {
-        let g = grove_built();
+        let grove = grove_built();
 
         // Identical rendered root context from both worktrees — the same home lock answers both.
-        let from_trunk = g.run_from(&g.trunk, &["root"]);
-        let from_feature = g.run_from(&g.feature, &["root"]);
+        let from_trunk = grove.run_from(&grove.trunk, &["root"]);
+        let from_feature = grove.run_from(&grove.feature, &["root"]);
         assert_eq!(
             from_feature.code,
             0,
@@ -854,7 +862,7 @@ invariants:
             from_trunk.stdout, from_feature.stdout,
             "worktrees rendered different root context from one shared graph"
         );
-        let nodes = g.run_from(&g.feature, &["nodes"]);
+        let nodes = grove.run_from(&grove.feature, &["nodes"]);
         assert!(
             nodes.stdout.contains("apps") && nodes.stdout.contains("packages"),
             "feature-x nodes did not render the shared graph:\n{}",
@@ -863,49 +871,49 @@ invariants:
 
         // emit from feature-x lands ITS OWN CLAUDE.local.md (resolving to the shared overlay) and
         // dirties neither work tree.
-        let emit = g.run_from(&g.feature, &["emit"]);
+        let emit = grove.run_from(&grove.feature, &["emit"]);
         assert_eq!(emit.code, 0, "emit from feature-x:\n{}", emit.combined());
         assert_shim_resolves(
-            &g.feature.join("CLAUDE.local.md"),
-            &g.feature,
-            &g.home_path(".stele/tree/AGENTS.md"),
+            &grove.feature.join("CLAUDE.local.md"),
+            &grove.feature,
+            &grove.home_path(".stele/tree/AGENTS.md"),
         );
-        assert_eq!(g.status(&g.feature), "", "emit dirtied feature-x");
-        assert_eq!(g.status(&g.trunk), "", "emit from feature-x dirtied .trunk");
+        assert_eq!(grove.status(&grove.feature), "", "emit dirtied feature-x");
+        assert_eq!(
+            grove.status(&grove.trunk),
+            "",
+            "emit from feature-x dirtied .trunk"
+        );
     }
 
     // The shared home outlives disposable worktrees: removing feature-x leaves the private graph at
     // root/.stele/ intact, still queryable from .trunk.
     #[test]
     fn grove_root_survives_worktree_removal() {
-        let g = grove_built();
+        let grove = grove_built();
         assert_eq!(
-            g.run_from(&g.feature, &["root"]).code,
+            grove.run_from(&grove.feature, &["root"]).code,
             0,
             "precondition: feature-x resolves the graph"
         );
 
-        g.remove_feature();
-        assert!(!g.feature.exists(), "feature-x worktree survived removal");
+        grove.remove_feature();
+        assert!(
+            !grove.feature.exists(),
+            "feature-x worktree survived removal"
+        );
 
         // The graph is untouched — it never lived in the removed worktree.
-        let root = g.run_from(&g.trunk, &["root"]);
+        let root = grove.run_from(&grove.trunk, &["root"]);
         assert_eq!(root.code, 0, "root after removal:\n{}", root.combined());
         assert!(
             root.stdout.contains("undercover grove root"),
             "graph did not survive worktree removal:\n{}",
             root.stdout
         );
-        let nodes = g.run_from(&g.trunk, &["nodes"]);
+        let nodes = grove.run_from(&grove.trunk, &["nodes"]);
         assert!(nodes.stdout.contains("apps"), "{}", nodes.stdout);
     }
-
-    /// Shared authored blocks for the twin-equivalence test: identical node ids, kinds, and
-    /// purposes whether declared as tracked tree files or overlay sources.
-    const TWIN_ROOT: &str = "# root\n\n```stele\nkind: system\npurpose: twin root\n```\n";
-    const TWIN_APPS: &str = "# apps\n\n```stele\nkind: container\npurpose: twin apps\n```\n";
-    const TWIN_PACKAGES: &str =
-        "# packages\n\n```stele\nkind: container\npurpose: twin packages\n```\n";
 
     // A tracked (normal) graph and an undercover overlay carrying the SAME authored blocks compile
     // to the same node listing — the territory-drift guard: mirror-path overlay sources yield ids,
@@ -929,14 +937,24 @@ invariants:
         overlay.write(".stele/tree/packages/AGENTS.md", TWIN_PACKAGES);
         assert_eq!(overlay.run(&["build"]).code, 0);
 
-        let a = tracked.run(&["nodes", "--json"]);
-        let b = overlay.run(&["nodes", "--json"]);
-        assert_eq!(a.code, 0, "tracked nodes:\n{}", a.combined());
-        assert_eq!(b.code, 0, "overlay nodes:\n{}", b.combined());
+        let tracked_nodes = tracked.run(&["nodes", "--json"]);
+        let overlay_nodes = overlay.run(&["nodes", "--json"]);
         assert_eq!(
-            a.stdout, b.stdout,
+            tracked_nodes.code,
+            0,
+            "tracked nodes:\n{}",
+            tracked_nodes.combined()
+        );
+        assert_eq!(
+            overlay_nodes.code,
+            0,
+            "overlay nodes:\n{}",
+            overlay_nodes.combined()
+        );
+        assert_eq!(
+            tracked_nodes.stdout, overlay_nodes.stdout,
             "twin node listings diverge:\ntracked: {}\noverlay: {}",
-            a.stdout, b.stdout
+            tracked_nodes.stdout, overlay_nodes.stdout
         );
     }
 
@@ -947,20 +965,20 @@ invariants:
     // feature-x.
     #[test]
     fn freshness_measures_against_invoking_worktree_head() {
-        let g = grove_built();
+        let grove = grove_built();
 
         // Baseline: both worktrees sit at the watermark commit → check is clean everywhere.
         assert_eq!(
-            g.run_from(&g.trunk, &["check"]).code,
+            grove.run_from(&grove.trunk, &["check"]).code,
             0,
             "baseline check must be clean"
         );
 
         // Advance ONLY feature-x past the watermark.
-        g.stale_app_ex();
+        grove.stale_app_ex();
 
         // .trunk's HEAD is still the watermark → clean.
-        let trunk = g.run_from(&g.trunk, &["check"]);
+        let trunk = grove.run_from(&grove.trunk, &["check"]);
         assert_eq!(
             trunk.code,
             0,
@@ -970,7 +988,7 @@ invariants:
 
         // feature-x's HEAD moved past the watermark and the anchored def digest diverged → a
         // freshness finding (exit 1). Same lock, opposite verdict — solely because HEAD differs.
-        let feature = g.run_from(&g.feature, &["check"]);
+        let feature = grove.run_from(&grove.feature, &["check"]);
         assert_eq!(
             feature.code,
             1,

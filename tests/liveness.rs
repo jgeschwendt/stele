@@ -15,10 +15,16 @@ mod common;
 mod tests {
     use crate::common::{BIN, Fixture, isolate_git};
     use serde_json::Value;
+    use std::env::{split_paths, var_os};
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    use std::process::Command;
 
     /// Count the `✗ liveness:` finding lines in a `check` render.
     fn liveness_lines(out: &str) -> usize {
-        out.lines().filter(|l| l.contains("✗ liveness")).count()
+        out.lines()
+            .filter(|line| line.contains("✗ liveness"))
+            .count()
     }
 
     /// Insert command entries at the head of the root `commands:` map (order is irrelevant
@@ -212,9 +218,9 @@ mod tests {
             .expect("check --json stdout is one JSON object");
         let findings = value["findings"].as_array().expect("findings array");
         assert!(
-            findings.iter().any(|f| f["message"]
+            findings.iter().any(|finding| finding["message"]
                 .as_str()
-                .is_some_and(|m| m.contains(":noisy") && m.contains("exited 3"))),
+                .is_some_and(|message| message.contains(":noisy") && message.contains("exited 3"))),
             "the non-zero command must surface as a finding:\n{}",
             run.stdout
         );
@@ -236,15 +242,11 @@ mod tests {
     // not PATH); a genuinely-missing first token still fires on its own merits.
     #[test]
     fn probe8_shell_builtins_resolve_before_path() {
-        use std::os::unix::fs::PermissionsExt as _;
         let fixture = Fixture::acme();
         // A repo-relative executable for the second `cd … && ./run.sh` segment to resolve.
         fixture.write("run.sh", "#!/bin/sh\nexit 0\n");
-        std::fs::set_permissions(
-            fixture.path("run.sh"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .expect("chmod run.sh");
+        set_permissions(fixture.path("run.sh"), Permissions::from_mode(0o755))
+            .expect("chmod run.sh");
         add_root_commands(
             &fixture,
             "  chdir: cd packages/ui && ./run.sh\n  \
@@ -286,12 +288,12 @@ mod tests {
         fixture.commit("builtins");
         assert_eq!(fixture.run(&["build"]).code, 0);
         let bin = tempfile::tempdir().unwrap();
-        let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        let git = split_paths(&var_os("PATH").unwrap())
             .map(|dir| dir.join("git"))
             .find(|git| git.exists())
             .unwrap();
-        std::os::unix::fs::symlink(git, bin.path().join("git")).unwrap();
-        let check = isolate_git(std::process::Command::new(BIN).current_dir(fixture.path("")))
+        symlink(git, bin.path().join("git")).unwrap();
+        let check = isolate_git(Command::new(BIN).current_dir(fixture.path("")))
             .args(["check", "--only", "liveness"])
             .env("PATH", bin.path())
             .output()

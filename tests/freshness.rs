@@ -107,10 +107,10 @@ mod tests {
             "|> cast(attrs, [:amount_cents])",
         );
         fixture.commit("narrow the cast");
-        let out = fixture.run(&["check"]).combined();
+        let narrowed = fixture.run(&["check"]).combined();
         assert!(
-            out.contains("staling commit: ") && out.contains("\"narrow the cast\""),
-            "{out}"
+            narrowed.contains("staling commit: ") && narrowed.contains("\"narrow the cast\""),
+            "{narrowed}"
         );
     }
 
@@ -239,8 +239,11 @@ mod tests {
         let refund = "apps/web/lib/billing/refund.ex";
         let clean = fixture.read(refund);
         fixture.replace(refund, "@castable_fields)", "[:amount_cents])");
-        let out = fixture.run(&["blame", "billing/refund-cap"]).combined();
-        assert!(out.contains("(uncommitted working-tree change)"), "{out}");
+        let uncommitted = fixture.run(&["blame", "billing/refund-cap"]).combined();
+        assert!(
+            uncommitted.contains("(uncommitted working-tree change)"),
+            "{uncommitted}"
+        );
         let json = fixture
             .run(&["blame", "billing/refund-cap", "--json"])
             .stdout;
@@ -252,20 +255,24 @@ mod tests {
         let head = shas.next().unwrap().to_owned();
         fixture.write(
             ".stele/graph.lock",
-            &shas.fold(head, |out, rest| out + "\"sha\": \"" + &rest[40..]),
+            &shas.fold(head, |mut acc, rest| {
+                acc.push_str("\"sha\": \"");
+                acc.push_str(rest.get(40..).unwrap_or_default());
+                acc
+            }),
         );
-        let out = fixture.run(&["blame", "billing/refund-cap"]).combined();
+        let hand_edited = fixture.run(&["blame", "billing/refund-cap"]).combined();
         assert!(
-            out.contains("history unavailable (shallow clone?)"),
-            "{out}"
+            hand_edited.contains("history unavailable (shallow clone?)"),
+            "{hand_edited}"
         );
 
         assert_eq!(fixture.run(&["build"]).code, 0);
         fixture.write(refund, &clean);
-        let out = fixture.run(&["blame", "billing/refund-cap"]).combined();
+        let restored = fixture.run(&["blame", "billing/refund-cap"]).combined();
         assert!(
-            out.contains("STALE") && out.contains("history unavailable"),
-            "{out}"
+            restored.contains("STALE") && restored.contains("history unavailable"),
+            "{restored}"
         );
     }
 
@@ -296,12 +303,12 @@ mod tests {
 
         let blame = fixture.run(&["blame", "store/nonexistent"]);
         assert_eq!(blame.code, 2, "{}", blame.combined());
-        let blame = fixture.run(&["blame", "billing/refund-cap"]);
-        assert_eq!(blame.code, 2, "{}", blame.combined());
+        let ambiguous = fixture.run(&["blame", "billing/refund-cap"]);
+        assert_eq!(ambiguous.code, 2, "{}", ambiguous.combined());
         assert!(
-            blame.combined().contains("is ambiguous"),
+            ambiguous.combined().contains("is ambiguous"),
             "{}",
-            blame.combined()
+            ambiguous.combined()
         );
 
         fixture.replace(
@@ -431,9 +438,9 @@ mod tests {
 
             fixture.replace(file, wrapper, edited);
             fixture.commit("edit the wrapper");
-            let check = fixture.run(&["check"]);
-            let out = check.combined();
-            assert_eq!(check.code, 1, "{file}: {out}");
+            let wrapped = fixture.run(&["check"]);
+            let out = wrapped.combined();
+            assert_eq!(wrapped.code, 1, "{file}: {out}");
             assert!(out.contains("region a now digests"), "{file}: {out}");
         }
     }

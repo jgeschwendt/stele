@@ -235,9 +235,12 @@ export function legacyMoney(cents: number): LegacyMoney {
         // D = 0 drops the top-level tools/, never the pass-through's apps/api.
         fixture.write(".stele/config.toml", "[exhaustiveness]\ndepth = 0\n");
         let shallow = fixture.run(&["check", "--only", "exhaustiveness"]);
-        let out = shallow.combined();
-        assert_eq!(shallow.code, 1, "{out}");
-        assert!(out.contains("apps/api") && !out.contains("tools"), "{out}");
+        let shallow_out = shallow.combined();
+        assert_eq!(shallow.code, 1, "{shallow_out}");
+        assert!(
+            shallow_out.contains("apps/api") && !shallow_out.contains("tools"),
+            "{shallow_out}"
+        );
 
         // The fix's second branch: an `exhaustiveness.exclude` glob matching the segment.
         fixture.write(

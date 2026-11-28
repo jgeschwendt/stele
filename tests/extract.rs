@@ -92,14 +92,16 @@ mod tests {
         "a/lib/base2.ex",
         "defmodule Base2 do\n  defmacro __using__(_) do\n    quote do\n      defmodule Helper do\n      end\n    end\n  end\nend\n",
     );
-        let deep: Vec<String> = (0..400).map(|i| format!("M{i}")).collect();
+        let deep: Vec<String> = (0..400).map(|depth| format!("M{depth}")).collect();
         fixture.write(
             "a/lib/deep.ex",
-            &(deep
-                .iter()
-                .map(|m| format!("defmodule {m} do\n"))
-                .collect::<String>()
-                + &"end\n".repeat(400)),
+            &format!(
+                "{}{}",
+                deep.iter()
+                    .map(|module| ["defmodule ", module, " do\n"].concat())
+                    .collect::<String>(),
+                "end\n".repeat(400)
+            ),
         );
         fixture.write("real/lib/deep.ex", "defmodule Outer.Deep do\nend\n");
         fixture.write("real/lib/helper.ex", "defmodule Base2.Helper do\nend\n");
@@ -228,7 +230,7 @@ mod tests {
 
         let imports = imports_of(&fixture);
         assert_eq!(imports["crates/web"], vec!["crates/shared"]);
-        assert_eq!(imports["crates/shared"], [] as [std::string::String; 0]);
+        assert_eq!(imports["crates/shared"], Vec::<String>::new());
     }
 
     // Rust: a brace-rooted `use {…}` list (bare, `::`-rooted or nested) names one head per
@@ -283,7 +285,7 @@ mod tests {
 
         let imports = imports_of(&fixture);
         assert_eq!(imports["web"], vec!["shared"]);
-        assert_eq!(imports["shared"], [] as [std::string::String; 0]);
+        assert_eq!(imports["shared"], Vec::<String>::new());
     }
 
     // ─── determinism ──────────────────────────────────────────────────────────────
@@ -314,7 +316,7 @@ mod tests {
         // The store node imports shared (subscription.ex aliases AcmeShared.Money).
         assert_eq!(imports["apps/web/lib/store"], vec!["packages/shared"]);
         // Leaf providers and the worker import nothing across a boundary.
-        assert_eq!(imports["packages/shared"], [] as [std::string::String; 0]);
-        assert_eq!(imports["apps/worker"], [] as [std::string::String; 0]);
+        assert_eq!(imports["packages/shared"], Vec::<String>::new());
+        assert_eq!(imports["apps/worker"], Vec::<String>::new());
     }
 }

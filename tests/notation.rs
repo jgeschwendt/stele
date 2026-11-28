@@ -179,8 +179,8 @@ end
         );
         fixture.commit("name the web router region explicitly");
         assert_eq!(fixture.run(&["build"]).code, 0);
-        let check = fixture.run(&["emit", "--check"]);
-        assert_eq!(check.code, 0, "{}", check.combined());
+        let emitted = fixture.run(&["emit", "--check"]);
+        assert_eq!(emitted.code, 0, "{}", emitted.combined());
     }
 
     #[test]
@@ -333,7 +333,11 @@ end
 
         let agents = fixture.read("AGENTS.md");
         assert_eq!(agents.matches("## Map").count(), 2);
-        let release = agents.lines().position(|l| l == "## Release").unwrap() + 1;
+        let release = agents
+            .lines()
+            .position(|line| line == "## Release")
+            .unwrap()
+            + 1;
         let lock = fixture.read(".stele/graph.lock");
         for resolved in [format!("AGENTS.md:{release}"), "doc.md:5".into()] {
             assert!(

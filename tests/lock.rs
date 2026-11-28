@@ -8,7 +8,10 @@ mod common;
 mod tests {
     use crate::common::Fixture;
     use std::collections::BTreeMap;
+    use std::fs::set_permissions;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
+    use stele::emit::render_region;
     use stele::lock::{self, Lock};
     use stele::model::{Allow, Claim, ClaimKind, Edges, Graph, Node, NodeKind, Verified};
 
@@ -21,13 +24,11 @@ mod tests {
     // fresh file, never inheriting a read-only lock's mode.
     #[test]
     fn build_is_deterministic_across_runs() {
-        use std::os::unix::fs::PermissionsExt;
         let fixture = Fixture::acme();
         let mode = |rel| fixture.path(rel).metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(fixture.run(&["build"]).code, 0);
         let first = fixture.read(LOCK_PATH);
-        std::fs::set_permissions(fixture.path(LOCK_PATH), PermissionsExt::from_mode(0o444))
-            .unwrap();
+        set_permissions(fixture.path(LOCK_PATH), PermissionsExt::from_mode(0o444)).unwrap();
         assert_eq!(fixture.run(&["build"]).code, 0);
         let second = fixture.read(LOCK_PATH);
         assert_eq!(first, second, "second build diverged from the first");
@@ -143,7 +144,7 @@ mod tests {
         );
         assert_eq!(
             lock.nodes["apps/web/lib/billing"].contains,
-            [] as [std::string::String; 0]
+            Vec::<String>::new()
         );
     }
 
@@ -162,7 +163,7 @@ mod tests {
         assert_eq!(fixture.run(&["build"]).code, 0);
         let lock = lock::parse_lock(&fixture.read(LOCK_PATH)).unwrap();
         assert_eq!(lock.nodes["A"].contains, vec!["A/b"]);
-        let region = stele::emit::render_region(&lock, &lock.nodes["A"]);
+        let region = render_region(&lock, &lock.nodes["A"]);
         assert!(
             region.contains("## Router") && region.contains("`stele unfold A/b`"),
             "{region}"
@@ -181,7 +182,7 @@ mod tests {
         let claim = lock.nodes["apps/web/lib/billing"]
             .claims
             .iter()
-            .find(|c| c.id == "refund-cap")
+            .find(|candidate| candidate.id == "refund-cap")
             .expect("billing declares refund-cap");
         let digest = claim
             .verified
@@ -198,7 +199,7 @@ mod tests {
         assert!(
             digest
                 .chars()
-                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch)),
             "digest is not lowercase hex: {digest}"
         );
     }
@@ -209,87 +210,88 @@ mod tests {
     fn assert_in_order(haystack: &str, needles: &[&str]) {
         let mut cursor = 0;
         for needle in needles {
-            let at = haystack[cursor..]
-                .find(needle)
-                .map_or_else(|| panic!("missing {needle}"), |offset| cursor + offset);
-            cursor = at + needle.len();
+            let at = haystack
+                .split_at_checked(cursor)
+                .and_then(|(_, rest)| rest.find(needle))
+                .map_or_else(
+                    || panic!("missing {needle}"),
+                    |offset| cursor.saturating_add(offset),
+                );
+            cursor = at.saturating_add(needle.len());
         }
     }
 
     /// A two-node graph whose scalars exercise every serialization path.
     fn adversarial_graph() -> Graph {
+        let root = {
+            let commands = BTreeMap::from([(
+                "test".to_owned(),
+                "echo \"line1\nline2\"\ttrailing".to_owned(),
+            )]);
+            Node {
+                kind: NodeKind::System,
+                id: "/".to_owned(),
+                // Quote, backslash, every named escape, a C0 control, and non-ASCII in one string.
+                purpose: Some(
+                    "quote \" back \\ \u{08}\u{0c}\n\r\t ctrl \u{01} unicode é 世 🚀".to_owned(),
+                ),
+                commands,
+                invariants: vec![Claim::authored(
+                    ClaimKind::Invariant,
+                    "money is integer cents — never a float".to_owned(),
+                    "※ money-type".to_owned(),
+                    Some("packages/shared/test/money.test.ts".to_owned()),
+                    "money-type".to_owned(),
+                )],
+                hazards: Vec::new(),
+                edges: Edges {
+                    depends: Vec::new(),
+                    decided_by: vec!["§ 0007".to_owned()],
+                    allow: Vec::new(),
+                },
+                budget: Some(u64::MAX),
+                source: PathBuf::from("AGENTS.md"),
+                extracted_imports: Vec::new(),
+                contains: Vec::new(),
+            }
+        };
+        let child = {
+            let mut claim = Claim::authored(
+                ClaimKind::Hazard,
+                "webhook handler must not write inside the verification transaction".to_owned(),
+                "※ webhook-verify".to_owned(),
+                None,
+                "webhook-verify".to_owned(),
+            );
+            // A stamped watermark round-trips through the present-`verified` path.
+            claim.verified = Some(Verified {
+                sha: "e3f19ac".to_owned(),
+                digest: Some("a17d".to_owned()),
+            });
+            Node {
+                kind: NodeKind::Component,
+                id: "apps/web".to_owned(),
+                purpose: None,
+                commands: BTreeMap::new(),
+                invariants: Vec::new(),
+                hazards: vec![claim],
+                edges: Edges {
+                    depends: vec!["packages/shared".to_owned()],
+                    decided_by: Vec::new(),
+                    allow: vec![Allow {
+                        edge: "packages/shared".to_owned(),
+                        reason: "dynamic dispatch the extractor cannot see".to_owned(),
+                    }],
+                },
+                budget: None,
+                source: PathBuf::from("apps/web/AGENTS.md"),
+                extracted_imports: Vec::new(),
+                contains: Vec::new(),
+            }
+        };
         let mut graph = Graph::default();
-        graph.insert(root_node()).unwrap();
-        graph.insert(child_node()).unwrap();
+        graph.insert(root).unwrap();
+        graph.insert(child).unwrap();
         graph
-    }
-
-    fn root_node() -> Node {
-        let mut commands = BTreeMap::new();
-        commands.insert(
-            "test".to_owned(),
-            "echo \"line1\nline2\"\ttrailing".to_owned(),
-        );
-        Node {
-            kind: NodeKind::System,
-            id: "/".to_owned(),
-            // Quote, backslash, every named escape, a C0 control, and non-ASCII in one string.
-            purpose: Some(
-                "quote \" back \\ \u{08}\u{0c}\n\r\t ctrl \u{01} unicode é 世 🚀".to_owned(),
-            ),
-            commands,
-            invariants: vec![Claim::authored(
-                ClaimKind::Invariant,
-                "money is integer cents — never a float".to_owned(),
-                "※ money-type".to_owned(),
-                Some("packages/shared/test/money.test.ts".to_owned()),
-                "money-type".to_owned(),
-            )],
-            hazards: Vec::new(),
-            edges: Edges {
-                depends: Vec::new(),
-                decided_by: vec!["§ 0007".to_owned()],
-                allow: Vec::new(),
-            },
-            budget: Some(u64::MAX),
-            source: PathBuf::from("AGENTS.md"),
-            extracted_imports: Vec::new(),
-            contains: Vec::new(),
-        }
-    }
-
-    fn child_node() -> Node {
-        let mut claim = Claim::authored(
-            ClaimKind::Hazard,
-            "webhook handler must not write inside the verification transaction".to_owned(),
-            "※ webhook-verify".to_owned(),
-            None,
-            "webhook-verify".to_owned(),
-        );
-        // A stamped watermark round-trips through the present-`verified` path.
-        claim.verified = Some(Verified {
-            sha: "e3f19ac".to_owned(),
-            digest: Some("a17d".to_owned()),
-        });
-        Node {
-            kind: NodeKind::Component,
-            id: "apps/web".to_owned(),
-            purpose: None,
-            commands: BTreeMap::new(),
-            invariants: Vec::new(),
-            hazards: vec![claim],
-            edges: Edges {
-                depends: vec!["packages/shared".to_owned()],
-                decided_by: Vec::new(),
-                allow: vec![Allow {
-                    edge: "packages/shared".to_owned(),
-                    reason: "dynamic dispatch the extractor cannot see".to_owned(),
-                }],
-            },
-            budget: None,
-            source: PathBuf::from("apps/web/AGENTS.md"),
-            extracted_imports: Vec::new(),
-            contains: Vec::new(),
-        }
     }
 }

@@ -8,6 +8,7 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;
+    use std::fs;
 
     const ACME_AGENTS: [&str; 6] = [
         "AGENTS.md",
@@ -74,7 +75,7 @@ mod tests {
     #[test]
     fn walkthrough_init_is_idempotent_on_acme() {
         let fixture = Fixture::acme();
-        let before: Vec<String> = ACME_AGENTS.iter().map(|p| fixture.read(p)).collect();
+        let before: Vec<String> = ACME_AGENTS.iter().map(|path| fixture.read(path)).collect();
 
         assert_eq!(fixture.run(&["init"]).code, 0);
         for (path, was) in ACME_AGENTS.iter().zip(&before) {
@@ -197,7 +198,7 @@ mod tests {
             "stele init: scaffolded 2 node(s), unstaged (git add failed)"
         );
         let scaffold = fixture.read("apps/AGENTS.md");
-        std::fs::remove_file(fixture.path(".git/index.lock")).unwrap();
+        fs::remove_file(fixture.path(".git/index.lock")).unwrap();
         let reinit = fixture.run(&["init"]);
         assert_eq!(reinit.code, 0, "{}", reinit.combined());
         assert_eq!(fixture.read("apps/AGENTS.md"), scaffold);

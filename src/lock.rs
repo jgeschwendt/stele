@@ -15,83 +15,110 @@
 //! controls as `\u00xx`; every other character, non-ASCII included, is raw.
 
 use crate::model::{
-    AdrEntry, AnchorData, Claim, Graph, Node, Result, SteleError, Territory, Verified,
-    declaring_dir, node_id, normalize_id,
+    Graph, Result, SYSTEM_ID, SteleError, Verified, declaring_dir, node_id, normalize_id,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// The only lock format this engine reads or writes (§3.2). A committed lock with
-/// any other `version` is rejected (exit 2), never best-effort parsed. Version 3 adds
-/// each node's declaring `source` file (§2.1 `id:` overrides); version 2 (the glyph
-/// notation, §2.5) carries no `source`, so `build` re-locks it; version 1 is the pre-0.3.0
-/// `stele:` grammar, and there is no dual-read — its fix line is [`LEGACY_LOCK_FIX`].
+/// Pretty-print indent width in spaces (§3.2 "2-space pretty-print").
+const INDENT_WIDTH: usize = 2;
+
+/// The §5.3 fix line a version-1 lock's input error ends with.
+///
+/// `migrate` rewrites the sources, `build` then rewrites the lock at version 3.
+pub const LEGACY_LOCK_FIX: &str = "run stele migrate, then stele build";
+
+/// The pre-0.3.0 lock version — the `stele:` grammar, which this engine does not
+/// parse (§3.2).
+pub const LEGACY_LOCK_VERSION: u32 = 1;
+
+/// The only lock format this engine reads or writes (§3.2).
+///
+/// A committed lock with any other `version` is rejected (exit 2), never best-effort
+/// parsed. Version 3 adds each node's declaring `source` file (§2.1 `id:` overrides);
+/// version 2 (the glyph notation, §2.5) carries no `source`, so `build` re-locks it;
+/// version 1 is the pre-0.3.0 `stele:` grammar, and there is no dual-read — its fix
+/// line is [`LEGACY_LOCK_FIX`].
 ///
 /// §4.4 folds the budget tokenizer's identity into this version: lock versions 2 and 3
 /// both mean tiktoken-rs@0.12.0 cl100k approximation. A tokenizer swap changes token counts,
 /// so it MUST bump this version — the change stays visible and reviewable in the lock.
 pub const LOCK_VERSION: u32 = 3;
 
-/// The pre-0.3.0 lock version — the `stele:` grammar, which this engine does not
-/// parse (§3.2).
-pub const LEGACY_LOCK_VERSION: u32 = 1;
-
-/// The §5.3 fix line a version-1 lock's input error ends with: `migrate` rewrites the
-/// sources, `build` then rewrites the lock at version 3.
-pub const LEGACY_LOCK_FIX: &str = "run stele migrate, then stele build";
-
-/// Pretty-print indent width in spaces (§3.2 "2-space pretty-print").
-const INDENT_WIDTH: usize = 2;
-
-// ─── the lock data model (§3.2) ──────────────────────────────────────────────
-
-/// The whole compiled graph. `BTreeMap` keys iterate in Unicode-scalar order —
-/// which for UTF-8 `String` is byte order, exactly the canonical key order — so
-/// `nodes`/`adrs`/`landmarks`/`commands` are pre-sorted by construction.
+/// The whole compiled graph.
+///
+/// `BTreeMap` keys iterate in Unicode-scalar order — which for UTF-8 `String` is byte
+/// order, exactly the canonical key order — so `nodes`/`adrs`/`landmarks`/`commands`
+/// are pre-sorted by construction.
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct Lock {
+    /// The ADR index, keyed by ADR id.
     #[serde(default)]
     pub adrs: BTreeMap<String, Adr>,
+    /// The resolved landmarks, keyed by slug.
     #[serde(default)]
     pub landmarks: BTreeMap<String, Landmark>,
+    /// The nodes, keyed by node id.
     #[serde(default)]
     pub nodes: BTreeMap<String, LockNode>,
+    /// The lock format version, [`LOCK_VERSION`] for anything this engine writes.
     pub version: u32,
 }
 
 /// A compiled ADR entry keyed by its node id in `adrs` (§3.2).
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct Adr {
+    /// The ADR number parsed from the filename.
     pub number: i64,
+    /// The ADR file's repo-root-relative path.
     pub path: String,
+    /// The lowercased first token of the file's `Status:` line.
     pub status: String,
 }
 
 /// A resolved landmark keyed by its slug in `landmarks` (§3.2).
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct Landmark {
+    /// The winning occurrence's repo-root-relative file.
     pub file: String,
+    /// The winning occurrence's 1-based line.
     pub line: i64,
+    /// The id of the node owning `file`.
     pub node: String,
 }
 
-/// A node object — every field present: empty containers `[]`/`{}`, absent
-/// scalars `null` (§3.2). Field order here is irrelevant; the serializer emits
-/// keys in canonical order regardless.
+/// A node object — every field present: empty containers `[]`/`{}`, absent scalars
+/// `null` (§3.2).
+///
+/// Field order here is irrelevant; the serializer emits keys in canonical order
+/// regardless.
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LockNode {
+    /// The token budget, when declared.
     pub budget: Option<i64>,
+    /// Invariants and hazards together, sorted by claim id.
     pub claims: Vec<LockClaim>,
+    /// Named commands the node documents.
     pub commands: BTreeMap<String, String>,
+    /// Ids of directly-nested child nodes, sorted.
     pub contains: Vec<String>,
+    /// The authored edges.
     pub declared: LockDeclared,
+    /// The code-derived truth.
     pub extracted: LockExtracted,
+    /// The normalized node id.
     pub id: String,
+    /// The lowercase node kind (`component`, `container` or `system`).
     pub kind: String,
+    /// The authored one-line purpose, when declared.
     pub purpose: Option<String>,
     /// The declaring AGENTS.md, tree-relative POSIX (`AGENTS.md` for the repo root; in
     /// undercover mode relative to the `.stele/tree` overlay, which emit re-joins) —
@@ -99,62 +126,79 @@ pub struct LockNode {
     pub source: String,
 }
 
-impl LockNode {
-    /// The declaring directory (§4.2): `source`'s parent, `""` for the repo root.
-    #[must_use]
-    pub fn dir(&self) -> &str {
-        self.source.rsplit_once('/').map_or("", |(dir, _)| dir)
-    }
-}
-
 /// Authored edges (§2.2/§2.3): `depends`/`decided_by`/`allow` keep authored order.
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LockDeclared {
+    /// Tolerated cross-boundary edges, each with its reason.
     pub allow: Vec<LockAllow>,
+    /// Decision references (`§ <NNNN>`) the node answers to.
     pub decided_by: Vec<String>,
+    /// Declared dependencies on other node ids.
     pub depends: Vec<String>,
 }
 
 /// A tolerated cross-boundary edge (§4.2).
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LockAllow {
+    /// The tolerated `<from> -> <to>` edge.
     pub edge: String,
+    /// Why the edge is tolerated.
     pub reason: String,
 }
 
 /// Extracted truth (§2.2). `imports` is sorted; Phase C2 derives it from code.
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LockExtracted {
+    /// The sorted ids the node's code imports.
     pub imports: Vec<String>,
 }
 
-/// A claim object with its required `kind` discriminator (§3.2) so invariants and
-/// hazards round-trip through one `claims[]` array. `id` is the derived slug.
+/// A claim object with its required `kind` discriminator (§3.2).
+///
+/// Invariants and hazards round-trip through one `claims[]` array; `id` is the derived
+/// slug.
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LockClaim {
+    /// The authored `anchor:` the claim hangs on.
     pub anchor: String,
+    /// The authored `enforced_by:` pointer, when present.
     pub enforced_by: Option<String>,
+    /// The derived slug.
     pub id: String,
+    /// `invariant` or `hazard`.
     pub kind: String,
+    /// `file:line` of the resolved anchor, or `null` when unresolved.
     pub resolved: Option<String>,
+    /// The authored `claim:` prose.
     pub text: String,
+    /// The freshness watermark, once `build` has stamped it.
     pub verified: Option<LockVerified>,
 }
 
-/// Freshness watermark (§4.5), stamped by `build`. `digest` is absent for
-/// parser-less languages. Carried over verbatim by `check`'s rebuild.
+/// Freshness watermark (§4.5), stamped by `build`.
+///
+/// `digest` is absent for parser-less languages. Carried over verbatim by `check`'s
+/// rebuild.
 #[derive(Clone, Debug, Deserialize)]
+#[non_exhaustive]
 #[serde(deny_unknown_fields)]
 pub struct LockVerified {
+    /// The AST digest of the claim's enclosing region, when the language has a parser.
     pub digest: Option<String>,
+    /// The commit the claim was last verified at.
     pub sha: String,
 }
 
 impl From<&Verified> for LockVerified {
+    #[inline]
     fn from(verified: &Verified) -> Self {
         Self {
             digest: verified.digest.clone(),
@@ -163,172 +207,167 @@ impl From<&Verified> for LockVerified {
     }
 }
 
-// ─── building the lock from the in-memory graph (§5.1 pipeline) ───────────────
-
 impl Lock {
-    /// Compile the in-memory graph into a lock. `landmarks{}` collapses each slug's
-    /// occurrences to its single winner (§3.2); `adrs{}` is the graph's ADR index;
-    /// each node's `contains`/`extracted.imports` and each claim's `resolved` come
-    /// straight from the graph. `verified` is whatever the graph carries — `null`
-    /// here, since only `build` stamps it (§4.5) after calling this.
-    #[must_use]
-    pub fn from_graph(graph: &Graph) -> Self {
-        let territory = graph.territory();
-        let contains = compute_contains(&graph.nodes, &territory);
-        let mut nodes = BTreeMap::new();
-        for node in &graph.nodes {
-            let node_contains = contains.get(&node.id).cloned().unwrap_or_default();
-            nodes.insert(node.id.clone(), LockNode::from_node(node, node_contains));
-        }
-        Self {
-            adrs: build_adrs(&graph.adrs),
-            landmarks: build_landmarks(&graph.anchors, &territory),
-            nodes,
-            version: LOCK_VERSION,
-        }
-    }
-
     /// Copy each claim's `verified` watermark from the committed lock into this
     /// freshly-built one, matched by node id + claim id (§4.5 pinned decision).
-    /// `check` rebuilds in-memory for the byte-compare but must NOT re-stamp
-    /// `verified` — else any source edit would flip the compare to exit 2 and
-    /// freshness (exit 1) could never fire. `build`, the sole stamper, never
-    /// calls this.
+    ///
+    /// `check` rebuilds in-memory for the byte-compare but must NOT re-stamp `verified`
+    /// — else any source edit would flip the compare to exit 2 and freshness (exit 1)
+    /// could never fire. `build`, the sole stamper, never calls this.
+    #[inline]
     pub fn carry_over_verified(&mut self, committed: &Self) {
         for (id, node) in &mut self.nodes {
             let Some(committed_node) = committed.nodes.get(id) else {
                 continue;
             };
             for claim in &mut node.claims {
-                if let Some(prior) = committed_node.claims.iter().find(|c| c.id == claim.id) {
+                if let Some(prior) = committed_node
+                    .claims
+                    .iter()
+                    .find(|candidate| candidate.id == claim.id)
+                {
                     claim.verified = prior.verified.clone();
                 }
             }
         }
     }
+
+    /// Compile the in-memory graph into a lock.
+    ///
+    /// `landmarks{}` collapses each slug's occurrences to its single winner (§3.2) —
+    /// the lexicographically smallest `(file, line)`, with `node` the territory owner of
+    /// the winning file (§4.2); duplicates never fail build (so gallery 8.3 keeps build
+    /// exit-0). `adrs{}` is the graph's ADR index; each node's `contains` (its
+    /// directly-nested children: the territory owner of its declaring directory's
+    /// parent, so `apps/web/lib/billing` is contained by `apps/web`, never also by `/`;
+    /// directories, not ids, so an `id:` override (§2.1) never moves a node in the tree)
+    /// and `extracted.imports` and each claim's `resolved` come straight from the graph.
+    /// `verified` is whatever the graph carries — `null` here, since only `build` stamps
+    /// it (§4.5) after calling this.
+    #[inline]
+    #[must_use]
+    pub fn from_graph(graph: &Graph) -> Self {
+        let territory = graph.territory();
+        let contains = {
+            let mut contains: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for child in &graph.nodes {
+                let dir = declaring_dir(&child.source);
+                if dir.is_empty() {
+                    continue;
+                }
+                let parent_dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+                if let Some(parent) = territory.owner(parent_dir) {
+                    contains
+                        .entry(parent.to_owned())
+                        .or_default()
+                        .push(child.id.clone());
+                }
+            }
+            for children in contains.values_mut() {
+                children.sort();
+            }
+            contains
+        };
+        Self {
+            adrs: graph
+                .adrs
+                .iter()
+                .map(|adr| {
+                    (
+                        adr.id.clone(),
+                        Adr {
+                            number: adr.number,
+                            path: adr.path.clone(),
+                            status: adr.status.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            landmarks: graph
+                .anchors
+                .landmarks
+                .keys()
+                .filter_map(|slug| {
+                    graph.anchors.winner(slug).map(|winner| {
+                        (
+                            slug.clone(),
+                            Landmark {
+                                file: winner.file.clone(),
+                                line: i64::try_from(winner.line).unwrap_or(i64::MAX),
+                                node: territory
+                                    .owner(&winner.file)
+                                    .unwrap_or(SYSTEM_ID)
+                                    .to_owned(),
+                            },
+                        )
+                    })
+                })
+                .collect(),
+            nodes: graph
+                .nodes
+                .iter()
+                .map(|node| {
+                    let mut claims: Vec<LockClaim> = node
+                        .invariants
+                        .iter()
+                        .chain(&node.hazards)
+                        .map(|claim| LockClaim {
+                            anchor: claim.anchor.clone(),
+                            enforced_by: claim.enforced_by.clone(),
+                            id: claim.slug.clone(),
+                            kind: claim.kind.as_str().to_owned(),
+                            resolved: claim.resolved.clone(),
+                            text: claim.text.clone(),
+                            verified: claim.verified.as_ref().map(LockVerified::from),
+                        })
+                        .collect();
+                    claims.sort_by(|left, right| left.id.cmp(&right.id));
+                    let mut imports = node.extracted_imports.clone();
+                    imports.sort();
+                    (
+                        node.id.clone(),
+                        LockNode {
+                            budget: node
+                                .budget
+                                .map(|budget| i64::try_from(budget).unwrap_or(i64::MAX)),
+                            claims,
+                            commands: node.commands.clone(),
+                            contains: contains.get(&node.id).cloned().unwrap_or_default(),
+                            declared: LockDeclared {
+                                allow: node
+                                    .edges
+                                    .allow
+                                    .iter()
+                                    .map(|allow| LockAllow {
+                                        edge: allow.edge.clone(),
+                                        reason: allow.reason.clone(),
+                                    })
+                                    .collect(),
+                                decided_by: node.edges.decided_by.clone(),
+                                depends: node.edges.depends.clone(),
+                            },
+                            extracted: LockExtracted { imports },
+                            id: node.id.clone(),
+                            kind: node.kind.as_str().to_owned(),
+                            purpose: node.purpose.clone(),
+                            source: node.source.to_string_lossy().replace('\\', "/"),
+                        },
+                    )
+                })
+                .collect(),
+            version: LOCK_VERSION,
+        }
+    }
 }
 
 impl LockNode {
-    fn from_node(node: &Node, contains: Vec<String>) -> Self {
-        let mut claims: Vec<LockClaim> = node
-            .invariants
-            .iter()
-            .chain(node.hazards.iter())
-            .map(LockClaim::from_claim)
-            .collect();
-        claims.sort_by(|a, b| a.id.cmp(&b.id));
-
-        let mut imports = node.extracted_imports.clone();
-        imports.sort();
-
-        Self {
-            budget: node.budget.map(|b| i64::try_from(b).unwrap_or(i64::MAX)),
-            claims,
-            commands: node.commands.clone(),
-            contains,
-            declared: LockDeclared {
-                allow: node
-                    .edges
-                    .allow
-                    .iter()
-                    .map(|a| LockAllow {
-                        edge: a.edge.clone(),
-                        reason: a.reason.clone(),
-                    })
-                    .collect(),
-                decided_by: node.edges.decided_by.clone(),
-                depends: node.edges.depends.clone(),
-            },
-            extracted: LockExtracted { imports },
-            id: node.id.clone(),
-            kind: node.kind.as_str().to_owned(),
-            purpose: node.purpose.clone(),
-            source: node.source.to_string_lossy().replace('\\', "/"),
-        }
+    /// The declaring directory (§4.2): `source`'s parent, `""` for the repo root.
+    #[inline]
+    #[must_use]
+    pub fn dir(&self) -> &str {
+        self.source.rsplit_once('/').map_or("", |(dir, _)| dir)
     }
 }
-
-impl LockClaim {
-    fn from_claim(claim: &Claim) -> Self {
-        Self {
-            anchor: claim.anchor.clone(),
-            enforced_by: claim.enforced_by.clone(),
-            id: claim.slug.clone(),
-            kind: claim.kind.as_str().to_owned(),
-            resolved: claim.resolved.clone(),
-            text: claim.text.clone(),
-            verified: claim.verified.as_ref().map(LockVerified::from),
-        }
-    }
-}
-
-/// The containment tree (§3.2 `contains[]`): each node's directly-nested child
-/// node ids, sorted. A node's parent is the territory owner (§4.2) of its declaring
-/// directory's parent — the DEEPEST other node whose directory encloses it — so
-/// `apps/web/lib/billing` is contained by `apps/web`, never also by `/`. Directories,
-/// not ids: an `id:` override (§2.1) never moves a node in the tree.
-fn compute_contains(nodes: &[Node], territory: &Territory) -> BTreeMap<String, Vec<String>> {
-    let mut contains: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for child in nodes {
-        let dir = declaring_dir(&child.source);
-        if dir.is_empty() {
-            continue;
-        }
-        let parent_dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
-        if let Some(parent) = territory.owner(parent_dir) {
-            contains
-                .entry(parent.to_owned())
-                .or_default()
-                .push(child.id.clone());
-        }
-    }
-    for children in contains.values_mut() {
-        children.sort();
-    }
-    contains
-}
-
-/// The lock's `landmarks{}` (§3.2): each slug's single winner — the
-/// lexicographically smallest `(file, line)` — keyed by slug, with `node` the
-/// territory owner of the winning file (§4.2). Duplicate occurrences never fail
-/// build; they collapse to the winner here (so gallery 8.3 keeps build exit-0).
-fn build_landmarks(anchors: &AnchorData, territory: &Territory) -> BTreeMap<String, Landmark> {
-    let mut landmarks = BTreeMap::new();
-    for slug in anchors.landmarks.keys() {
-        if let Some(winner) = anchors.winner(slug) {
-            let node = territory
-                .owner(&winner.file)
-                .unwrap_or(crate::model::SYSTEM_ID);
-            landmarks.insert(
-                slug.clone(),
-                Landmark {
-                    file: winner.file.clone(),
-                    line: winner.line as i64,
-                    node: node.to_owned(),
-                },
-            );
-        }
-    }
-    landmarks
-}
-
-/// The lock's `adrs{}` (§3.2), keyed by ADR id; `BTreeMap` sorts by id (§3.2).
-fn build_adrs(adrs: &[AdrEntry]) -> BTreeMap<String, Adr> {
-    adrs.iter()
-        .map(|a| {
-            (
-                a.id.clone(),
-                Adr {
-                    number: a.number,
-                    path: a.path.clone(),
-                    status: a.status.clone(),
-                },
-            )
-        })
-        .collect()
-}
-
-// ─── reading (strict `serde_json`) ────────────────────────────────────────────
 
 /// The `version` alone, read leniently so an unknown-version lock is rejected
 /// (exit 2) BEFORE its node shape is validated against this engine's schema
@@ -338,39 +377,11 @@ struct VersionProbe {
     version: u32,
 }
 
-/// The committed lock's `version`, or an input error (exit 2) if the text is not
-/// valid JSON carrying an integer `version`.
-pub fn read_version(text: &str) -> Result<u32> {
-    let probe: VersionProbe = serde_json::from_str(text)
-        .map_err(|e| SteleError::input_msg(format!("malformed lock: {e}")))?;
-    Ok(probe.version)
-}
-
-/// Strict-parse a committed lock (a stray field is an input error, exit 2). The
-/// caller checks `version` first via [`read_version`]; this validates the shape, that
-/// every node id is a §2.1 id lexeme (emit renders ids raw), and that every `source` is
-/// §2.1-normalized and an AGENTS.md — emit joins sources into write paths, so a `..` or
-/// absolute one would escape the repo.
-pub fn parse_lock(text: &str) -> Result<Lock> {
-    let lock: Lock = serde_json::from_str(text)
-        .map_err(|e| SteleError::input_msg(format!("malformed lock: {e}")))?;
-    match lock.nodes.iter().find(|(id, n)| {
-        node_id(id).as_ref() != Ok(id)
-            || normalize_id(&n.source).as_ref() != Ok(&n.source)
-            || !(n.source == "AGENTS.md" || n.source.ends_with("/AGENTS.md"))
-    }) {
-        Some((id, _)) => Err(SteleError::input_msg(format!(
-            "malformed lock: node {id:?} id is not an id lexeme, or its source is not a normalized AGENTS.md (§2.1)"
-        ))),
-        None => Ok(lock),
-    }
-}
-
-// ─── canonical serialization (the byte contract, §3.2) ────────────────────────
-
-/// A minimal JSON tree the canonical writer emits. `Object` entries are held in
-/// canonical (Unicode-scalar) key order — [`Json::object`] sorts on construction,
-/// so callers may list keys in any order.
+/// A minimal JSON tree the canonical writer emits.
+///
+/// `Object` entries are held in canonical (Unicode-scalar) key order: dynamic maps come
+/// from a `BTreeMap` (byte order equals scalar order for UTF-8) and fixed objects are
+/// listed alphabetically.
 enum Json {
     Array(Vec<Self>),
     Int(i64),
@@ -379,231 +390,253 @@ enum Json {
     Str(String),
 }
 
-impl Json {
-    /// An object with keys sorted into canonical (Unicode-scalar) order. Sorting
-    /// `String` keys is a byte-wise compare, which for UTF-8 equals scalar order.
-    fn object(mut entries: Vec<(String, Self)>) -> Self {
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        Self::Object(entries)
+/// The committed lock's `version`, or an input error (exit 2) if the text is not
+/// valid JSON carrying an integer `version`.
+#[inline]
+pub fn read_version(text: &str) -> Result<u32> {
+    let probe: VersionProbe = serde_json::from_str(text)
+        .map_err(|error| SteleError::input_msg(format!("malformed lock: {error}")))?;
+    Ok(probe.version)
+}
+
+/// Strict-parse a committed lock (a stray field is an input error, exit 2).
+///
+/// The caller checks `version` first via [`read_version`]; this validates the shape,
+/// that every node id is a §2.1 id lexeme (emit renders ids raw), and that every
+/// `source` is §2.1-normalized and an AGENTS.md — emit joins sources into write paths,
+/// so a `..` or absolute one would escape the repo.
+#[inline]
+pub fn parse_lock(text: &str) -> Result<Lock> {
+    let lock: Lock = serde_json::from_str(text)
+        .map_err(|error| SteleError::input_msg(format!("malformed lock: {error}")))?;
+    match lock.nodes.iter().find(|&(id, node)| {
+        node_id(id).as_ref() != Ok(id)
+            || normalize_id(&node.source).as_ref() != Ok(&node.source)
+            || !(node.source == "AGENTS.md" || node.source.ends_with("/AGENTS.md"))
+    }) {
+        Some((id, _)) => Err(SteleError::input_msg(format!(
+            "malformed lock: node {id:?} id is not an id lexeme, or its source is not a normalized AGENTS.md (§2.1)"
+        ))),
+        None => Ok(lock),
     }
 }
 
 /// Serialize a lock to its canonical bytes (§3.2): 2-space pretty-print, sorted
 /// keys, exactly one trailing LF. This is the sole writer of the lock format.
+#[inline]
 #[must_use]
 pub fn to_canonical_string(lock: &Lock) -> String {
-    let mut out = String::new();
-    write_json(&mut out, &lock_to_json(lock), 0);
-    out.push('\n');
-    out
-}
-
-fn lock_to_json(lock: &Lock) -> Json {
-    Json::object(vec![
-        ("adrs".to_owned(), adrs_to_json(&lock.adrs)),
-        ("landmarks".to_owned(), landmarks_to_json(&lock.landmarks)),
-        ("nodes".to_owned(), nodes_to_json(&lock.nodes)),
-        ("version".to_owned(), Json::Int(i64::from(lock.version))),
-    ])
-}
-
-fn adrs_to_json(adrs: &BTreeMap<String, Adr>) -> Json {
-    Json::object(
-        adrs.iter()
-            .map(|(id, adr)| {
-                (
-                    id.clone(),
-                    Json::object(vec![
-                        ("number".to_owned(), Json::Int(adr.number)),
-                        ("path".to_owned(), Json::Str(adr.path.clone())),
-                        ("status".to_owned(), Json::Str(adr.status.clone())),
-                    ]),
-                )
-            })
-            .collect(),
-    )
-}
-
-fn landmarks_to_json(landmarks: &BTreeMap<String, Landmark>) -> Json {
-    Json::object(
-        landmarks
-            .iter()
-            .map(|(slug, lm)| {
-                (
-                    slug.clone(),
-                    Json::object(vec![
-                        ("file".to_owned(), Json::Str(lm.file.clone())),
-                        ("line".to_owned(), Json::Int(lm.line)),
-                        ("node".to_owned(), Json::Str(lm.node.clone())),
-                    ]),
-                )
-            })
-            .collect(),
-    )
-}
-
-fn nodes_to_json(nodes: &BTreeMap<String, LockNode>) -> Json {
-    Json::object(
-        nodes
-            .iter()
-            .map(|(id, node)| (id.clone(), node_to_json(node)))
-            .collect(),
-    )
-}
-
-fn node_to_json(node: &LockNode) -> Json {
-    Json::object(vec![
-        ("budget".to_owned(), opt_int(node.budget)),
-        (
-            "claims".to_owned(),
-            Json::Array(node.claims.iter().map(claim_to_json).collect()),
-        ),
-        ("commands".to_owned(), str_map_to_json(&node.commands)),
-        ("contains".to_owned(), str_array_to_json(&node.contains)),
-        ("declared".to_owned(), declared_to_json(&node.declared)),
-        (
-            "extracted".to_owned(),
-            Json::object(vec![(
-                "imports".to_owned(),
-                str_array_to_json(&node.extracted.imports),
-            )]),
-        ),
-        ("id".to_owned(), Json::Str(node.id.clone())),
-        ("kind".to_owned(), Json::Str(node.kind.clone())),
-        ("purpose".to_owned(), opt_str(&node.purpose)),
-        ("source".to_owned(), Json::Str(node.source.clone())),
-    ])
-}
-
-fn declared_to_json(declared: &LockDeclared) -> Json {
-    Json::object(vec![
-        (
-            "allow".to_owned(),
-            Json::Array(
-                declared
-                    .allow
+    let text = |value: &String| Json::Str(value.clone());
+    let opt = |value: Option<&String>| value.map_or(Json::Null, text);
+    let strs = |values: &[String]| Json::Array(values.iter().map(text).collect());
+    let keyed = |key: &str, value: Json| (key.to_owned(), value);
+    let tree = Json::Object(vec![
+        keyed(
+            "adrs",
+            Json::Object(
+                lock.adrs
                     .iter()
-                    .map(|a| {
-                        Json::object(vec![
-                            ("edge".to_owned(), Json::Str(a.edge.clone())),
-                            ("reason".to_owned(), Json::Str(a.reason.clone())),
-                        ])
+                    .map(|(id, adr)| {
+                        (
+                            id.clone(),
+                            Json::Object(vec![
+                                keyed("number", Json::Int(adr.number)),
+                                keyed("path", text(&adr.path)),
+                                keyed("status", text(&adr.status)),
+                            ]),
+                        )
                     })
                     .collect(),
             ),
         ),
-        (
-            "decided_by".to_owned(),
-            str_array_to_json(&declared.decided_by),
+        keyed(
+            "landmarks",
+            Json::Object(
+                lock.landmarks
+                    .iter()
+                    .map(|(slug, landmark)| {
+                        (
+                            slug.clone(),
+                            Json::Object(vec![
+                                keyed("file", text(&landmark.file)),
+                                keyed("line", Json::Int(landmark.line)),
+                                keyed("node", text(&landmark.node)),
+                            ]),
+                        )
+                    })
+                    .collect(),
+            ),
         ),
-        ("depends".to_owned(), str_array_to_json(&declared.depends)),
-    ])
+        keyed(
+            "nodes",
+            Json::Object(
+                lock.nodes
+                    .iter()
+                    .map(|(id, node)| {
+                        (
+                            id.clone(),
+                            Json::Object(vec![
+                                keyed("budget", node.budget.map_or(Json::Null, Json::Int)),
+                                keyed(
+                                    "claims",
+                                    Json::Array(
+                                        node.claims
+                                            .iter()
+                                            .map(|claim| {
+                                                Json::Object(vec![
+                                                    keyed("anchor", text(&claim.anchor)),
+                                                    keyed(
+                                                        "enforced_by",
+                                                        opt(claim.enforced_by.as_ref()),
+                                                    ),
+                                                    keyed("id", text(&claim.id)),
+                                                    keyed("kind", text(&claim.kind)),
+                                                    keyed("resolved", opt(claim.resolved.as_ref())),
+                                                    keyed("text", text(&claim.text)),
+                                                    keyed(
+                                                        "verified",
+                                                        claim.verified.as_ref().map_or(
+                                                            Json::Null,
+                                                            |verified| {
+                                                                Json::Object(vec![
+                                                                    keyed(
+                                                                        "digest",
+                                                                        opt(verified
+                                                                            .digest
+                                                                            .as_ref()),
+                                                                    ),
+                                                                    keyed(
+                                                                        "sha",
+                                                                        text(&verified.sha),
+                                                                    ),
+                                                                ])
+                                                            },
+                                                        ),
+                                                    ),
+                                                ])
+                                            })
+                                            .collect(),
+                                    ),
+                                ),
+                                keyed(
+                                    "commands",
+                                    Json::Object(
+                                        node.commands
+                                            .iter()
+                                            .map(|(name, command)| (name.clone(), text(command)))
+                                            .collect(),
+                                    ),
+                                ),
+                                keyed("contains", strs(&node.contains)),
+                                keyed(
+                                    "declared",
+                                    Json::Object(vec![
+                                        keyed(
+                                            "allow",
+                                            Json::Array(
+                                                node.declared
+                                                    .allow
+                                                    .iter()
+                                                    .map(|allow| {
+                                                        Json::Object(vec![
+                                                            keyed("edge", text(&allow.edge)),
+                                                            keyed("reason", text(&allow.reason)),
+                                                        ])
+                                                    })
+                                                    .collect(),
+                                            ),
+                                        ),
+                                        keyed("decided_by", strs(&node.declared.decided_by)),
+                                        keyed("depends", strs(&node.declared.depends)),
+                                    ]),
+                                ),
+                                keyed(
+                                    "extracted",
+                                    Json::Object(vec![keyed(
+                                        "imports",
+                                        strs(&node.extracted.imports),
+                                    )]),
+                                ),
+                                keyed("id", text(&node.id)),
+                                keyed("kind", text(&node.kind)),
+                                keyed("purpose", opt(node.purpose.as_ref())),
+                                keyed("source", text(&node.source)),
+                            ]),
+                        )
+                    })
+                    .collect(),
+            ),
+        ),
+        keyed("version", Json::Int(i64::from(lock.version))),
+    ]);
+    let mut out = String::new();
+    write_json(&mut out, tree, 0);
+    out.push('\n');
+    out
 }
 
-fn claim_to_json(claim: &LockClaim) -> Json {
-    Json::object(vec![
-        ("anchor".to_owned(), Json::Str(claim.anchor.clone())),
-        ("enforced_by".to_owned(), opt_str(&claim.enforced_by)),
-        ("id".to_owned(), Json::Str(claim.id.clone())),
-        ("kind".to_owned(), Json::Str(claim.kind.clone())),
-        ("resolved".to_owned(), opt_str(&claim.resolved)),
-        ("text".to_owned(), Json::Str(claim.text.clone())),
-        ("verified".to_owned(), verified_to_json(&claim.verified)),
-    ])
-}
-
-fn verified_to_json(verified: &Option<LockVerified>) -> Json {
-    match verified {
-        None => Json::Null,
-        Some(v) => Json::object(vec![
-            ("digest".to_owned(), opt_str(&v.digest)),
-            ("sha".to_owned(), Json::Str(v.sha.clone())),
-        ]),
-    }
-}
-
-fn opt_int(value: Option<i64>) -> Json {
-    value.map_or(Json::Null, Json::Int)
-}
-
-fn opt_str(value: &Option<String>) -> Json {
-    value.as_ref().map_or(Json::Null, |s| Json::Str(s.clone()))
-}
-
-fn str_array_to_json(values: &[String]) -> Json {
-    Json::Array(values.iter().map(|s| Json::Str(s.clone())).collect())
-}
-
-fn str_map_to_json(map: &BTreeMap<String, String>) -> Json {
-    Json::object(
-        map.iter()
-            .map(|(k, v)| (k.clone(), Json::Str(v.clone())))
-            .collect(),
-    )
-}
-
-fn write_json(out: &mut String, value: &Json, depth: usize) {
-    match value {
-        Json::Array(items) => write_array(out, items, depth),
-        Json::Int(n) => out.push_str(&n.to_string()),
-        Json::Null => out.push_str("null"),
-        Json::Object(entries) => write_object(out, entries, depth),
-        Json::Str(s) => write_string(out, s),
-    }
-}
-
-fn write_array(out: &mut String, items: &[Json], depth: usize) {
-    if items.is_empty() {
-        out.push_str("[]");
-        return;
-    }
-    out.push('[');
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
+/// Emit `value` at nesting `depth`: scalars inline, containers one entry per line.
+fn write_json(out: &mut String, value: Json, depth: usize) {
+    let indent = |buffer: &mut String, level: usize| {
+        buffer.push_str(&" ".repeat(level.saturating_mul(INDENT_WIDTH)));
+    };
+    let (open, close, items) = match value {
+        Json::Array(items) => (
+            '[',
+            ']',
+            items
+                .into_iter()
+                .map(|item| (None, item))
+                .collect::<Vec<_>>(),
+        ),
+        Json::Int(number) => {
+            out.push_str(&number.to_string());
+            return;
+        }
+        Json::Null => {
+            out.push_str("null");
+            return;
+        }
+        Json::Object(entries) => (
+            '{',
+            '}',
+            entries
+                .into_iter()
+                .map(|(key, item)| (Some(key), item))
+                .collect(),
+        ),
+        Json::Str(text) => {
+            write_string(out, &text);
+            return;
+        }
+    };
+    let filled = !items.is_empty();
+    out.push(open);
+    for (index, (key, item)) in items.into_iter().enumerate() {
+        if index > 0 {
             out.push(',');
         }
         out.push('\n');
-        push_indent(out, depth + 1);
-        write_json(out, item, depth + 1);
-    }
-    out.push('\n');
-    push_indent(out, depth);
-    out.push(']');
-}
-
-fn write_object(out: &mut String, entries: &[(String, Json)], depth: usize) {
-    if entries.is_empty() {
-        out.push_str("{}");
-        return;
-    }
-    out.push('{');
-    for (i, (key, value)) in entries.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
+        indent(out, depth.saturating_add(1));
+        if let Some(name) = key {
+            write_string(out, &name);
+            out.push_str(": ");
         }
+        write_json(out, item, depth.saturating_add(1));
+    }
+    if filled {
         out.push('\n');
-        push_indent(out, depth + 1);
-        write_string(out, key);
-        out.push_str(": ");
-        write_json(out, value, depth + 1);
+        indent(out, depth);
     }
-    out.push('\n');
-    push_indent(out, depth);
-    out.push('}');
-}
-
-fn push_indent(out: &mut String, depth: usize) {
-    for _ in 0..depth * INDENT_WIDTH {
-        out.push(' ');
-    }
+    out.push(close);
 }
 
 /// Emit a JSON string with §3.2 minimal escaping: the named escapes, C0 controls
 /// as lowercase `\u00xx`, everything else (non-ASCII included) raw.
 fn write_string(out: &mut String, value: &str) {
     out.push('"');
-    for c in value.chars() {
-        match c {
+    for ch in value.chars() {
+        match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\u{08}' => out.push_str("\\b"),
@@ -611,8 +644,10 @@ fn write_string(out: &mut String, value: &str) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+            control if control < ' ' => {
+                out.extend(format!("\\u{:04x}", u32::from(control)).chars());
+            }
+            other => out.push(other),
         }
     }
     out.push('"');

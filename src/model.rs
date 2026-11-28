@@ -2,27 +2,39 @@
 //! error type and exit-code discipline (SPEC §5.3) that every phase reuses.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::result::Result as StdResult;
 
+/// How far [`read_text`] sniffs for a NUL — git's own binary heuristic.
+const BINARY_SNIFF: usize = 8 << 10;
+
+/// SPEC §2.6: the `decided_by` decision-reference prefix.
+///
+/// The glyph, ONE ASCII space, then the ADR number as its filename zero-pads it
+/// (`§ <NNNN>`).
+pub const DECISION_PREFIX: &str = "§ ";
+/// SPEC §2.4/§2.5: the landmark-anchor prefix.
+///
+/// The glyph, ONE ASCII space, then the slug verbatim (`※ <slug>`). The `anchor:`
+/// field quotes the comment token byte for byte, so this is also the comment token's
+/// prefix.
+pub const LANDMARK_ANCHOR_PREFIX: &str = "※ ";
 /// SPEC §2.2: `purpose` is capped at 200 characters (hard, §10 item 4).
 pub const PURPOSE_MAX_CHARS: usize = 200;
-
-/// SPEC §2.6: the `decided_by` decision-reference prefix — the glyph, ONE ASCII space,
-/// then the ADR number as its filename zero-pads it (`§ <NNNN>`).
-pub const DECISION_PREFIX: &str = "§ ";
-/// SPEC §2.4/§2.5: the landmark-anchor prefix — the glyph, ONE ASCII space, then the
-/// slug verbatim (`※ <slug>`). The `anchor:` field quotes the comment token byte for
-/// byte, so this is also the comment token's prefix.
-pub const LANDMARK_ANCHOR_PREFIX: &str = "※ ";
+/// The §2.5 slug lexeme, quoted in error messages.
+const SLUG_LEXEME: &str = "[a-z0-9]+(-[a-z0-9]+)*";
 /// SPEC §2.1: the system node's id — the sole non-relative id.
 pub const SYSTEM_ID: &str = "/";
 
-// ─── errors & exit discipline (§5.3) ────────────────────────────────────────
-
-/// SPEC §5.3 non-zero terminations. `0` (success) is the absence of an error, so
-/// it has no variant here. Discriminants ARE the process exit codes.
+/// SPEC §5.3 non-zero terminations.
+///
+/// `0` (success) is the absence of an error, so it has no variant here. Discriminants
+/// ARE the process exit codes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ExitCode {
     /// `1` — assertion failure ("repo out of spec"); Phase D populates it.
     Assertion = 1,
@@ -35,16 +47,26 @@ pub enum ExitCode {
 /// A terminating error carrying the §5.3 exit class plus, where known, the
 /// offending `file:line` the process contract requires build to print.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct SteleError {
+    /// The §5.3 exit class the process terminates with.
     pub exit: ExitCode,
+    /// The offending file, when the error has one.
     pub file: Option<PathBuf>,
+    /// The offending line within `file`, when known.
     pub line: Option<usize>,
+    /// The human-readable explanation, printed after any `file:line`.
     pub message: String,
 }
 
 impl SteleError {
     /// An input error (exit 2) anchored at a concrete `file:line`.
-    pub fn input(file: impl AsRef<Path>, line: usize, message: impl Into<String>) -> Self {
+    #[inline]
+    pub fn input<File: AsRef<Path>, Text: Into<String>>(
+        file: File,
+        line: usize,
+        message: Text,
+    ) -> Self {
         Self {
             exit: ExitCode::Input,
             file: Some(file.as_ref().to_path_buf()),
@@ -54,7 +76,8 @@ impl SteleError {
     }
 
     /// An input error (exit 2) with no line context (bad flags, missing subcommand).
-    pub fn input_msg(message: impl Into<String>) -> Self {
+    #[inline]
+    pub fn input_msg<Text: Into<String>>(message: Text) -> Self {
         Self {
             exit: ExitCode::Input,
             file: None,
@@ -64,7 +87,8 @@ impl SteleError {
     }
 
     /// An internal error (exit 3): IO failure or a would-be panic.
-    pub fn internal(message: impl Into<String>) -> Self {
+    #[inline]
+    pub fn internal<Text: Into<String>>(message: Text) -> Self {
         Self {
             exit: ExitCode::Internal,
             file: None,
@@ -75,65 +99,44 @@ impl SteleError {
 }
 
 impl fmt::Display for SteleError {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.file, self.line) {
-            (Some(p), Some(l)) => write!(f, "{}:{}: {}", p.display(), l, self.message),
+        match (self.file.as_ref(), self.line) {
+            (Some(path), Some(line)) => {
+                write!(f, "{}:{}: {}", path.display(), line, self.message)
+            }
             _ => write!(f, "{}", self.message),
         }
     }
 }
 
-impl std::error::Error for SteleError {}
-
-/// Read a tracked path, `Ok(None)` when there is nothing to read there: a file deleted
-/// from the working tree without staging, a committed dangling symlink (`NotFound` =
-/// target gone; `NotADirectory` = a path component of a symlink target is a non-dir), or
-/// a directory `git ls-files` lists as one entry — a gitlink (submodule) or a symlink to a
-/// directory (`IsADirectory`). Each makes a scan/extractor/migrate skip the path rather
-/// than abort; a claim anchored in it falls to Unresolved (§4.1), never a fatal exit 3.
-/// Any other IO failure is a §5.3 internal error naming `file`.
-pub fn read_tracked(path: &Path, file: &str) -> Result<Option<Vec<u8>>> {
-    use std::io::ErrorKind::{IsADirectory, NotADirectory, NotFound};
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if matches!(e.kind(), IsADirectory | NotADirectory | NotFound) => Ok(None),
-        Err(e) => Err(SteleError::internal(format!("read {file}: {e}"))),
-    }
-}
-
-/// How far [`read_text`] sniffs for a NUL — git's own binary heuristic.
-const BINARY_SNIFF: usize = 8 << 10;
-
-/// [`read_tracked`] minus a binary blob (PNG, font, icon) the scan skips rather than
-/// aborting on (§2.4): `Ok(None)` also for a NUL in the first 8 KiB.
-pub fn read_source(path: &Path, file: &str) -> Result<Option<Vec<u8>>> {
-    Ok(read_tracked(path, file)?.filter(|bytes| !bytes.iter().take(BINARY_SNIFF).any(|&b| b == 0)))
-}
-
-/// [`read_source`] as text: any non-UTF-8 bytes decode lossily, so a legacy-encoded source
-/// (Latin-1, CP1252) keeps its ASCII imports and tokens instead of vanishing from the
-/// graph. Never for node sources (AGENTS.md): an invalid-UTF-8 node source is a hard
-/// input error, not a skip.
-pub fn read_text(path: &Path, file: &str) -> Result<Option<String>> {
-    Ok(read_source(path, file)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-}
+#[expect(
+    clippy::missing_trait_methods,
+    reason = "the defaults are right; `description` and `cause` are deprecated"
+)]
+impl Error for SteleError {}
 
 /// Result specialized to [`SteleError`]; the shared return type across phases.
-pub type Result<T> = std::result::Result<T, SteleError>;
+pub type Result<T> = StdResult<T, SteleError>;
 
-// ─── the typed graph (§2) ───────────────────────────────────────────────────
-
-/// Node kinds: the §2.1 primary altitudes. The auxiliary `adr`/`anchor` kinds compile
-/// into the lock's `adrs{}`/`landmarks{}` maps, never into a node.
+/// Node kinds: the §2.1 primary altitudes.
+///
+/// The auxiliary `adr`/`anchor` kinds compile into the lock's `adrs{}`/`landmarks{}`
+/// maps, never into a node.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum NodeKind {
+    /// A leaf node: a directory's code and its claims.
     Component,
+    /// A node that groups nested nodes.
     Container,
+    /// The repo-root node, id [`SYSTEM_ID`].
     System,
 }
 
 impl NodeKind {
     /// Lowercase wire form (the lock's `kind` string, §3.2).
+    #[inline]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -144,15 +147,22 @@ impl NodeKind {
     }
 }
 
-/// Whether a claim is an invariant or a hazard — the lock's required discriminator
-/// so the two round-trip through one `claims[]` array (§3.2).
+/// Whether a claim is an invariant or a hazard.
+///
+/// The lock's required discriminator, so the two round-trip through one `claims[]`
+/// array (§3.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ClaimKind {
+    /// A risk the code carries, anchored like an invariant.
     Hazard,
+    /// A property the code must keep holding.
     Invariant,
 }
 
 impl ClaimKind {
+    /// Lowercase wire form (the lock's claim `kind` string, §3.2).
+    #[inline]
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -162,12 +172,15 @@ impl ClaimKind {
     }
 }
 
-/// The resolution status of a claim's anchor (§2.4), a compiled-only marker set by
-/// build's anchor resolution and kept in memory for Phase D referential (§4.1). It
-/// carries the distinction the serialized `resolved` (a `file:line` or `null`)
-/// cannot: an unresolved anchor (0 occurrences/definitions) versus an ambiguous
-/// `<path>#<symbol>` anchor (>1 definitions), which §4.1 reports differently.
+/// The resolution status of a claim's anchor (§2.4).
+///
+/// A compiled-only marker set by build's anchor resolution and kept in memory for
+/// Phase D referential (§4.1). It carries the distinction the serialized `resolved`
+/// (a `file:line` or `null`) cannot: an unresolved anchor (0 occurrences/definitions)
+/// versus an ambiguous `<path>#<symbol>` anchor (>1 definitions), which §4.1 reports
+/// differently.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Resolution {
     /// A `<path>#<symbol>` anchor matching more than one named definition.
     Ambiguous,
@@ -182,27 +195,32 @@ pub enum Resolution {
 
 /// A claim (§2.4): an authored invariant/hazard plus the slots later phases fill.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Claim {
-    pub kind: ClaimKind,
-    /// The authored `claim:` prose; serialized as `text` in the lock (§3.2).
-    pub text: String,
+    /// The authored `anchor:` the claim hangs on.
     pub anchor: String,
+    /// The authored `enforced_by:` pointer, when present.
     pub enforced_by: Option<String>,
+    /// Whether the claim is an invariant or a hazard.
+    pub kind: ClaimKind,
+    /// The unresolved-vs-ambiguous distinction for §4.1, not serialized (§2.4).
+    pub resolution: Resolution,
+    /// `file:line` recomputed every build (§2.4).
+    pub resolved: Option<String>,
     /// The slug derived from `anchor` (§2.4): the claim's lock `id` and the tail of
     /// its `<node-id>/<slug>` address. Derived at build, never authored.
     pub slug: String,
-    // ── compiled-only (§2.4/§4.5); filled by Phase C/D ──
-    /// `file:line` recomputed every build (§2.4).
-    pub resolved: Option<String>,
-    /// The unresolved-vs-ambiguous distinction for §4.1, not serialized (§2.4).
-    pub resolution: Resolution,
+    /// The authored `claim:` prose; serialized as `text` in the lock (§3.2).
+    pub text: String,
     /// `{sha, digest}` stamped by build (§4.5).
     pub verified: Option<Verified>,
 }
 
 impl Claim {
-    /// Assemble an authored claim; compiled slots start empty. `slug` is the
-    /// [`derive_slug`] output for `anchor` (§2.4).
+    /// Assemble an authored claim; compiled slots start empty.
+    ///
+    /// `slug` is the [`derive_slug`] output for `anchor` (§2.4).
+    #[inline]
     #[must_use]
     pub const fn authored(
         kind: ClaimKind,
@@ -212,150 +230,199 @@ impl Claim {
         slug: String,
     ) -> Self {
         Self {
-            kind,
-            text,
             anchor,
             enforced_by,
-            slug,
-            resolved: None,
+            kind,
             resolution: Resolution::Pending,
+            resolved: None,
+            slug,
+            text,
             verified: None,
         }
     }
 }
 
-/// Freshness watermark (§4.5). `digest` is `None` only where the anchored file's
-/// language has no bundled parser (§2.4).
+/// Freshness watermark (§4.5); `digest` is `None` only for a parser-less language.
+///
+/// The anchored file's language has no bundled parser then (§2.4).
 #[derive(Clone, Debug)]
+#[expect(clippy::exhaustive_structs, reason = "plain data the tests construct")]
 pub struct Verified {
-    pub sha: String,
+    /// The AST digest of the claim's enclosing region, when the language has a parser.
     pub digest: Option<String>,
+    /// The commit the claim was last verified at.
+    pub sha: String,
 }
 
-/// A tolerated cross-boundary edge (§4.2). `reason` is mandatory and surfaced
-/// verbatim in `check --report`.
+/// A tolerated cross-boundary edge (§4.2).
+///
+/// `reason` is mandatory and surfaced verbatim in `check --report`.
 #[derive(Clone, Debug)]
+#[expect(clippy::exhaustive_structs, reason = "plain data the tests construct")]
 pub struct Allow {
+    /// The tolerated `<from> -> <to>` edge.
     pub edge: String,
+    /// Why the edge is tolerated.
     pub reason: String,
 }
 
 /// Authored edges (§2.2/§2.3). `imports`/`contains` are derived elsewhere.
 #[derive(Clone, Debug, Default)]
+#[expect(clippy::exhaustive_structs, reason = "plain data the tests construct")]
 pub struct Edges {
-    pub depends: Vec<String>,
-    pub decided_by: Vec<String>,
+    /// Tolerated cross-boundary edges, each with its reason.
     pub allow: Vec<Allow>,
+    /// Decision references (`§ <NNNN>`) the node answers to.
+    pub decided_by: Vec<String>,
+    /// Declared dependencies on other node ids.
+    pub depends: Vec<String>,
 }
 
 /// A compiled node: authored fields (§2.2) plus derived slots later phases fill.
 #[derive(Clone, Debug)]
+#[expect(clippy::exhaustive_structs, reason = "plain data the tests construct")]
 pub struct Node {
-    // ── authored (§2.2) ──
-    pub kind: NodeKind,
-    pub id: String,
-    pub purpose: Option<String>,
-    pub commands: BTreeMap<String, String>,
-    pub invariants: Vec<Claim>,
-    pub hazards: Vec<Claim>,
-    pub edges: Edges,
+    /// The token budget, when declared.
     pub budget: Option<u64>,
+    /// Named commands the node documents.
+    pub commands: BTreeMap<String, String>,
+    /// Ids of directly-nested child nodes; compiled-only (§2.2), filled by Phase C.
+    pub contains: Vec<String>,
+    /// The authored edges.
+    pub edges: Edges,
+    /// Ids the node's code imports; compiled-only (§2.2), filled by Phase C.
+    pub extracted_imports: Vec<String>,
+    /// The authored hazards.
+    pub hazards: Vec<Claim>,
+    /// The normalized node id.
+    pub id: String,
+    /// The authored invariants.
+    pub invariants: Vec<Claim>,
+    /// Which §2.1 altitude the node sits at.
+    pub kind: NodeKind,
+    /// The authored one-line purpose, when declared.
+    pub purpose: Option<String>,
     /// The AGENTS.md that declared this node (repo-root-relative); provenance for
     /// duplicate-id reporting (§2.1, Phase B2) and error context.
     pub source: PathBuf,
-    // ── compiled-only (§2.2); filled by Phase C ──
-    pub extracted_imports: Vec<String>,
-    pub contains: Vec<String>,
 }
 
-/// A single comment-anchor occurrence (§2.4): where a landmark/claim glyph token
-/// (§2.5) was found, repo-root-relative.
+/// A single comment-anchor occurrence (§2.4).
+///
+/// Where a landmark/claim glyph token (§2.5) was found, repo-root-relative.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Occurrence {
+    /// The repo-root-relative file holding the token.
     pub file: String,
+    /// The 1-based line of the token.
     pub line: usize,
 }
 
-/// One cross-node import reference occurrence (§4.2): the importing file, the line
-/// the reference sits on, and that line's source text (e.g. the `alias …` line).
-/// Retained in memory for the structural class's violation locations (EXAMPLE 8.1);
-/// NEVER serialized — the lock carries only the de-duplicated target ids in
-/// `extracted.imports`.
+/// One cross-node import reference occurrence (§4.2).
+///
+/// The importing file, the line the reference sits on, and that line's source text
+/// (e.g. the `alias …` line). Retained in memory for the structural class's violation
+/// locations (EXAMPLE 8.1); NEVER serialized — the lock carries only the de-duplicated
+/// target ids in `extracted.imports`.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[non_exhaustive]
 pub struct ImportRef {
+    /// The importing file.
     pub file: String,
+    /// The 1-based line the reference sits on.
     pub line: usize,
+    /// That line's source text.
     pub text: String,
 }
 
-/// A claim back-reference occurrence — a `⊨ <node-id>/<slug>` comment token
-/// (§2.5). The address is stored verbatim (glyph-free, as authored after the space);
+/// A claim back-reference occurrence — a `⊨ <node-id>/<slug>` comment token (§2.5).
+///
+/// The address is stored verbatim (glyph-free, as authored after the space);
 /// resolution against declared claims is Phase D referential (§4.1).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ClaimAnchor {
+    /// The `<node-id>/<slug>` address as authored.
     pub addr: String,
+    /// The file holding the token.
     pub file: String,
+    /// The 1-based line of the token.
     pub line: usize,
 }
 
-/// The compiled comment-anchor index (§2.4). Every occurrence per slug is retained
-/// (cardinality feeds §4.1); only the single winner per slug reaches the lock's
-/// `landmarks{}` map (§3.2), so build stays exit-0 even on duplicates.
+/// The compiled comment-anchor index (§2.4).
+///
+/// Every occurrence per slug is retained (cardinality feeds §4.1); only the single
+/// winner per slug reaches the lock's `landmarks{}` map (§3.2), so build stays exit-0
+/// even on duplicates.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct AnchorData {
-    /// slug → every landmark-token occurrence, insertion order preserved.
-    pub landmarks: BTreeMap<String, Vec<Occurrence>>,
     /// Every claim-token occurrence (resolution deferred to §4.1).
     pub claims: Vec<ClaimAnchor>,
+    /// slug → every landmark-token occurrence, insertion order preserved.
+    pub landmarks: BTreeMap<String, Vec<Occurrence>>,
 }
 
 impl AnchorData {
-    /// The winning occurrence for a landmark slug (§3.2): the lexicographically
-    /// smallest `(file, line)`, or `None` when the slug has zero occurrences.
+    /// The winning occurrence for a landmark slug (§3.2).
+    ///
+    /// The lexicographically smallest `(file, line)`, or `None` when the slug has zero
+    /// occurrences.
+    #[inline]
     #[must_use]
     pub fn winner(&self, slug: &str) -> Option<&Occurrence> {
-        self.landmarks
-            .get(slug)?
-            .iter()
-            .min_by(|a, b| (a.file.as_str(), a.line).cmp(&(b.file.as_str(), b.line)))
+        self.landmarks.get(slug)?.iter().min_by(|left, right| {
+            (left.file.as_str(), left.line).cmp(&(right.file.as_str(), right.line))
+        })
     }
 }
 
 /// A compiled ADR index entry (§2.6): the number and status parsed from an
-/// `<adrdir>/NNNN-*.md` file, keyed in the lock by [`AdrEntry::id`] — the path-derived
-/// `<adrdir>/<NNNN>`, the resolved form of an authored `§ <NNNN>` token (§3.2).
+/// `<adrdir>/NNNN-*.md` file.
+///
+/// Keyed in the lock by [`AdrEntry::id`] — the path-derived `<adrdir>/<NNNN>`, the
+/// resolved form of an authored `§ <NNNN>` token (§3.2).
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct AdrEntry {
     /// `<adrdir>/<NNNN>` with the zero-padded number verbatim — the number an authored
     /// `decided_by` token (§2.6) resolves against.
     pub id: String,
+    /// The ADR number parsed from the filename.
     pub number: i64,
+    /// The ADR file's repo-root-relative path.
+    pub path: String,
     /// The lowercased first token of the file's `Status:` line (§4.1 checks it).
     pub status: String,
-    pub path: String,
 }
 
 /// The aggregated graph. B1 collects nodes; Phase C adds the anchor index and the
 /// ADR index and keys nodes by id with duplicate detection.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct Graph {
-    /// The compiled comment-anchor index (§2.4), retained in memory for §4.1.
-    pub anchors: AnchorData,
     /// The compiled ADR index (§2.6), sorted into the lock's `adrs{}` map.
     pub adrs: Vec<AdrEntry>,
+    /// The compiled comment-anchor index (§2.4), retained in memory for §4.1.
+    pub anchors: AnchorData,
     /// Per cross-node import edge `(from node id, to node id)` → each contributing
     /// reference occurrence (§4.2), retained in memory for the structural class's
     /// violation locations. NOT serialized into the lock.
     pub import_edges: BTreeMap<(String, String), Vec<ImportRef>>,
+    /// The declared nodes, in discovery order.
     pub nodes: Vec<Node>,
 }
 
 impl Graph {
-    /// Add a node, rejecting an id already held (§2.1 duplicate-id gate). Ids are
-    /// assumed already normalized ([`normalize_id`]); the error names BOTH declaring
-    /// files and is a §5.3 input error (exit 2).
+    /// Add a node, rejecting an id already held (§2.1 duplicate-id gate).
+    ///
+    /// Ids are assumed already normalized ([`normalize_id`]); the error names BOTH
+    /// declaring files and is a §5.3 input error (exit 2).
+    #[inline]
     pub fn insert(&mut self, node: Node) -> Result<()> {
-        if let Some(existing) = self.nodes.iter().find(|n| n.id == node.id) {
+        if let Some(existing) = self.nodes.iter().find(|other| other.id == node.id) {
             return Err(SteleError::input_msg(format!(
                 "duplicate node id {:?}: declared by both {} and {}",
                 node.id,
@@ -367,15 +434,12 @@ impl Graph {
         Ok(())
     }
 
-    /// The territory index (§4.2): a queryable owner-lookup over the node set.
-    #[must_use]
-    pub fn territory(&self) -> Territory {
-        Territory::from_nodes(&self.nodes)
-    }
-
-    /// Resolve a claim address (§2.4). Accepts the full `<node-id>/<slug>` and the
-    /// last-path-segment abbreviation `<segment>/<slug>` (resolved only when the
-    /// segment names exactly one node across the graph).
+    /// Resolve a claim address (§2.4).
+    ///
+    /// Accepts the full `<node-id>/<slug>` and the last-path-segment abbreviation
+    /// `<segment>/<slug>` (resolved only when the segment names exactly one node
+    /// across the graph).
+    #[inline]
     #[must_use]
     pub fn resolve_claim(&self, address: &str) -> ClaimLookup<'_> {
         let Some((node_part, slug)) = address.rsplit_once('/') else {
@@ -395,7 +459,7 @@ impl Graph {
         let mut matches = self
             .nodes
             .iter()
-            .filter(|n| last_segment(&n.id) == node_part);
+            .filter(|n| n.id.rsplit('/').next().unwrap_or(n.id.as_str()) == node_part);
         let node = match self.nodes.iter().find(|n| n.id == node_part) {
             Some(node) => node,
             None => match (matches.next(), matches.next()) {
@@ -404,37 +468,64 @@ impl Graph {
                 _ => return ClaimLookup::Ambiguous,
             },
         };
-        find_claim(node, slug).map_or(ClaimLookup::NotFound, |claim| {
-            ClaimLookup::Found(ClaimRef {
-                node_id: &node.id,
-                claim,
+        node.invariants
+            .iter()
+            .chain(&node.hazards)
+            .find(|claim| claim.slug == slug)
+            .map_or(ClaimLookup::NotFound, |claim| {
+                ClaimLookup::Found(ClaimRef {
+                    claim,
+                    node_id: &node.id,
+                })
             })
-        })
+    }
+
+    /// The territory index (§4.2): a queryable owner-lookup over the node set.
+    #[inline]
+    #[must_use]
+    pub fn territory(&self) -> Territory {
+        Territory {
+            dirs: self
+                .nodes
+                .iter()
+                .map(|node| (declaring_dir(&node.source), node.id.clone()))
+                .collect(),
+        }
     }
 }
 
 /// A resolved claim plus the id of the node that declares it.
 #[derive(Clone, Copy, Debug)]
-pub struct ClaimRef<'a> {
-    pub node_id: &'a str,
-    pub claim: &'a Claim,
+#[non_exhaustive]
+pub struct ClaimRef<'graph> {
+    /// The claim the address named.
+    pub claim: &'graph Claim,
+    /// The id of the node declaring `claim`.
+    pub node_id: &'graph str,
 }
 
-/// The outcome of [`Graph::resolve_claim`]. `Ambiguous` is distinct from `NotFound`
-/// so callers (blame, claim back-references) can report a bare abbreviation
-/// that matches multiple nodes.
+/// The outcome of [`Graph::resolve_claim`].
+///
+/// `Ambiguous` is distinct from `NotFound` so callers (blame, claim back-references)
+/// can report a bare abbreviation that matches multiple nodes.
 #[derive(Clone, Copy, Debug)]
-pub enum ClaimLookup<'a> {
+#[non_exhaustive]
+pub enum ClaimLookup<'graph> {
+    /// The abbreviation matches more than one node.
     Ambiguous,
-    Found(ClaimRef<'a>),
+    /// The address named exactly one declared claim.
+    Found(ClaimRef<'graph>),
+    /// No node or no claim matched the address.
     NotFound,
 }
 
-/// The territory attribution index (§4.2): maps each declaring directory (the parent
-/// of an AGENTS.md, repo-root-relative; `""` for the repo root) to its node id. The
-/// owner of a file is the node whose territory directory is its DEEPEST ancestor —
-/// deepest-prefix wins, which is exactly "declared directory MINUS nested territories"
-/// (a file inside a child's directory is owned by the child, never the parent).
+/// The territory attribution index (§4.2).
+///
+/// Maps each declaring directory (the parent of an AGENTS.md, repo-root-relative; `""`
+/// for the repo root) to its node id. The owner of a file is the node whose territory
+/// directory is its DEEPEST ancestor — deepest-prefix wins, which is exactly "declared
+/// directory MINUS nested territories" (a file inside a child's directory is owned by
+/// the child, never the parent).
 #[derive(Debug, Default)]
 pub struct Territory {
     // Sorted (declaring-dir, node-id); `""` is the repo root (system node).
@@ -442,32 +533,27 @@ pub struct Territory {
 }
 
 impl Territory {
-    fn from_nodes(nodes: &[Node]) -> Self {
-        let mut dirs = BTreeMap::new();
-        for node in nodes {
-            dirs.insert(declaring_dir(&node.source), node.id.clone());
-        }
-        Self { dirs }
-    }
-
-    /// The id of the node owning `file` (repo-root-relative), or `None` when no node's
-    /// territory contains it (only possible when no system node was declared; a system
-    /// node's `""` directory is an ancestor of every path). Non-inheriting: the
-    /// deepest containing directory wins.
+    /// The id of the node owning `file` (repo-root-relative).
+    ///
+    /// `None` when no node's territory contains it (only possible when no system node
+    /// was declared; a system node's `""` directory is an ancestor of every path).
+    /// Non-inheriting: the deepest containing directory wins.
+    #[inline]
     #[must_use]
     pub fn owner(&self, file: &str) -> Option<&str> {
         let file = normalize_id(file).ok()?;
         let file = if file == SYSTEM_ID { "" } else { &file };
         self.dirs
             .iter()
-            .filter(|(dir, _)| dir_contains(dir, file))
-            .max_by_key(|(dir, _)| dir.len())
+            .filter(|&(dir, _)| dir_contains(dir, file))
+            .max_by_key(|&(dir, _)| dir.len())
             .map(|(_, id)| id.as_str())
     }
 }
 
 /// A node's declaring directory (§4.2): the repo-root-relative parent of its source
 /// AGENTS.md, `""` for the repo root.
+#[inline]
 #[must_use]
 pub fn declaring_dir(source: &Path) -> String {
     match source.parent() {
@@ -476,34 +562,143 @@ pub fn declaring_dir(source: &Path) -> String {
     }
 }
 
-/// Whether territory directory `dir` (`""` = root) contains repo-relative `file`
-/// (equal, or a path-segment ancestor — `apps/web` contains `apps/web/x` but not
-/// `apps/website`).
+/// Decode the ADR number an authored `decided_by` token names (§2.6).
+///
+/// The digits after [`DECISION_PREFIX`], which must be non-empty and all ASCII.
+/// Anything else — the pre-0.3.0 ADR-path form included — is a §5.3 input error
+/// message.
+#[inline]
+pub fn decision_number(token: &str) -> StdResult<&str, String> {
+    let digits = token.strip_prefix(DECISION_PREFIX).unwrap_or_default();
+    if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        Ok(digits)
+    } else {
+        Err(format!(
+            "decided_by entry {token:?} is not a decision reference; write \
+             \"{DECISION_PREFIX}<NNNN>\" — the glyph, one space, and the ADR number as \
+             its filename zero-pads it (§2.6)"
+        ))
+    }
+}
+
+/// Derive a claim's slug from its `anchor` (§2.4).
+///
+/// A landmark anchor ([`LANDMARK_ANCHOR_PREFIX`] then the slug) yields the remainder
+/// verbatim; a `<path>#<symbol>` anchor yields `<symbol>` lowercased with each maximal
+/// run of non-`[a-z0-9]` collapsed to a single `-` and leading/trailing `-` stripped.
+/// Either way the result must satisfy the §2.5 slug lexeme `[a-z0-9]+(-[a-z0-9]+)*`,
+/// and the anchor is one line (no line break or control character past the landmark
+/// prefix); a malformed slug or anchor is a §5.3 input error (exit 2).
+#[inline]
+pub fn derive_slug(anchor: &str) -> StdResult<String, String> {
+    let landmark = anchor.strip_prefix(LANDMARK_ANCHOR_PREFIX);
+    if let Some(bad) = landmark
+        .unwrap_or(anchor)
+        .chars()
+        .find(|&ch| unrenderable(ch))
+    {
+        return Err(format!(
+            "anchor must not contain {bad:?}: {anchor:?} (§2.4)"
+        ));
+    }
+    let slug = landmark.map_or_else(
+        || {
+            // `<path>#<symbol>` — the symbol is the tail past the last `#`, lowercased
+            // with each run of non-alphanumerics collapsed to one `-`, edges stripped
+            let mut out = String::new();
+            let mut pending_dash = false;
+            for ch in anchor.rsplit('#').next().unwrap_or(anchor).chars() {
+                if ch.is_ascii_alphanumeric() {
+                    if pending_dash && !out.is_empty() {
+                        out.push('-');
+                    }
+                    out.push(ch.to_ascii_lowercase());
+                    pending_dash = false;
+                } else {
+                    pending_dash = true;
+                }
+            }
+            out
+        },
+        String::from,
+    );
+    if is_valid_slug(&slug) {
+        Ok(slug)
+    } else {
+        Err(format!(
+            "anchor {anchor:?} derives the slug {slug:?}, which is not a valid slug \
+             (§2.5: {SLUG_LEXEME})"
+        ))
+    }
+}
+
+/// Whether territory directory `dir` (`""` = root) contains repo-relative `file`.
+///
+/// Equal, or a path-segment ancestor — `apps/web` contains `apps/web/x` but not
+/// `apps/website`.
+#[inline]
 #[must_use]
 pub fn dir_contains(dir: &str, file: &str) -> bool {
-    dir.is_empty() || file == dir || file.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+    dir.is_empty()
+        || file == dir
+        || file
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The final path segment of a node id, used for the §2.4 abbreviated claim address.
-fn last_segment(id: &str) -> &str {
-    if id == SYSTEM_ID {
-        return id;
+/// Whether `addr` is a well-formed claim address `<node-id>/<slug>` (§2.4/§2.5).
+///
+/// At least one `/`, a valid slug after the last one, and a non-empty, normalizable
+/// node id before it. The §2.5 silent-prose rule turns a `false` here into "this `⊨`
+/// is prose", never an error.
+#[inline]
+#[must_use]
+pub fn is_claim_address(addr: &str) -> bool {
+    let Some((node, slug)) = addr.rsplit_once('/') else {
+        return false;
+    };
+    !node.is_empty() && is_valid_slug(slug) && normalize_id(node).is_ok()
+}
+
+/// The §2.5 slug lexeme check: one or more `[a-z0-9]` groups joined by single `-`,
+/// with no leading, trailing, or doubled hyphen.
+#[inline]
+#[must_use]
+pub fn is_valid_slug(slug: &str) -> bool {
+    if slug.is_empty() || slug.starts_with('-') || slug.ends_with('-') {
+        return false;
     }
-    id.rsplit('/').next().unwrap_or(id)
+    let mut prev_dash = false;
+    for ch in slug.chars() {
+        match ch {
+            'a'..='z' | '0'..='9' => prev_dash = false,
+            '-' if !prev_dash => prev_dash = true,
+            _ => return false,
+        }
+    }
+    true
 }
 
-/// The claim in `node` whose derived slug equals `slug` (§2.4 addressing).
-fn find_claim<'a>(node: &'a Node, slug: &str) -> Option<&'a Claim> {
-    node.invariants
-        .iter()
-        .chain(node.hazards.iter())
-        .find(|c| c.slug == slug)
+/// A node id or edge target (§2.1): [`normalize_id`], then the id lexeme.
+///
+/// No line break, control character, `|`, or backtick, so an id renders verbatim on any
+/// generated line or cell.
+#[inline]
+pub fn node_id(raw: &str) -> StdResult<String, String> {
+    let id = normalize_id(raw)?;
+    id.chars()
+        .find(|&ch| unrenderable(ch) || matches!(ch, '|' | '`'))
+        .map_or(Ok(id), |bad| {
+            Err(format!("id must not contain {bad:?}: {raw:?}"))
+        })
 }
 
-/// Id normalization (§2.1), applied before any comparison/dedup/lock write: strip a
-/// leading `./`, normalize `\` → `/`, collapse repeated `/`, strip a trailing `/`,
-/// reject `..` and OS-absolute paths. The system node's id is the single `/`.
-pub fn normalize_id(raw: &str) -> std::result::Result<String, String> {
+/// Id normalization (§2.1), applied before any comparison/dedup/lock write.
+///
+/// Strip a leading `./`, normalize `\` → `/`, collapse repeated `/`, strip a trailing
+/// `/`, reject `..` and OS-absolute paths. The system node's id is the single `/`.
+#[inline]
+pub fn normalize_id(raw: &str) -> StdResult<String, String> {
     let slashed = raw.replace('\\', "/");
     if slashed.starts_with('/') && slashed != "/" {
         return Err(format!(
@@ -513,7 +708,7 @@ pub fn normalize_id(raw: &str) -> std::result::Result<String, String> {
     let mut segments = Vec::new();
     for segment in slashed.split('/') {
         match segment {
-            "" | "." => continue,
+            "" | "." => {}
             ".." => return Err(format!("id must not contain '..': {raw:?}")),
             other => segments.push(other),
         }
@@ -525,153 +720,76 @@ pub fn normalize_id(raw: &str) -> std::result::Result<String, String> {
     Ok(segments.join("/"))
 }
 
-/// A node id or edge target (§2.1): [`normalize_id`], then the id lexeme — no line break,
-/// control character, `|`, or backtick, so an id renders verbatim on any generated line or cell.
-pub fn node_id(raw: &str) -> std::result::Result<String, String> {
-    let id = normalize_id(raw)?;
-    match id
-        .chars()
-        .find(|&c| unrenderable(c) || matches!(c, '|' | '`'))
-    {
-        Some(c) => Err(format!("id must not contain {c:?}: {raw:?}")),
-        None => Ok(id),
+/// Read a tracked path, `Ok(None)` when there is nothing to read there.
+///
+/// A file deleted from the working tree without staging, a committed dangling symlink
+/// (`NotFound` = target gone; `NotADirectory` = a path component of a symlink target is
+/// a non-dir), or a directory `git ls-files` lists as one entry — a gitlink (submodule)
+/// or a symlink to a directory (`IsADirectory`). Each makes a scan/extractor/migrate
+/// skip the path rather than abort; a claim anchored in it falls to Unresolved (§4.1),
+/// never a fatal exit 3. Any other IO failure is a §5.3 internal error naming `file`.
+#[inline]
+pub fn read_tracked(path: &Path, file: &str) -> Result<Option<Vec<u8>>> {
+    use std::io::ErrorKind::{IsADirectory, NotADirectory, NotFound};
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if matches!(error.kind(), IsADirectory | NotADirectory | NotFound) => Ok(None),
+        Err(error) => Err(SteleError::internal(format!("read {file}: {error}"))),
     }
+}
+
+/// [`read_tracked`] minus a binary blob (PNG, font, icon) the scan skips rather than
+/// aborting on (§2.4): `Ok(None)` also for a NUL in the first 8 KiB.
+#[inline]
+pub fn read_source(path: &Path, file: &str) -> Result<Option<Vec<u8>>> {
+    Ok(read_tracked(path, file)?
+        .filter(|bytes| !bytes.iter().take(BINARY_SNIFF).any(|&byte| byte == 0)))
+}
+
+/// [`read_source`] as text: any non-UTF-8 bytes decode lossily.
+///
+/// A legacy-encoded source (Latin-1, CP1252) keeps its ASCII imports and tokens instead
+/// of vanishing from the graph. Never for node sources (AGENTS.md): an invalid-UTF-8
+/// node source is a hard input error, not a skip.
+#[inline]
+pub fn read_text(path: &Path, file: &str) -> Result<Option<String>> {
+    Ok(read_source(path, file)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 /// Whitespace other than the ASCII space, or a control character: barred from ids and anchors
 /// (§2.1, §2.4) — either could break a generated line.
-const fn unrenderable(c: char) -> bool {
-    c != ' ' && (c.is_whitespace() || c.is_control())
-}
-
-/// Derive a claim's slug from its `anchor` (§2.4). A landmark anchor ([`LANDMARK_ANCHOR_PREFIX`]
-/// then the slug) yields the remainder verbatim; a `<path>#<symbol>` anchor yields `<symbol>` lowercased with
-/// each maximal run of non-`[a-z0-9]` collapsed to a single `-` and leading/trailing
-/// `-` stripped. Either way the result must satisfy the §2.5 slug lexeme
-/// `[a-z0-9]+(-[a-z0-9]+)*`, and the anchor is one line (no line break or control character
-/// past the landmark prefix); a malformed slug or anchor is a §5.3 input error (exit 2).
-pub fn derive_slug(anchor: &str) -> std::result::Result<String, String> {
-    let landmark = anchor.strip_prefix(LANDMARK_ANCHOR_PREFIX);
-    if let Some(c) = landmark
-        .unwrap_or(anchor)
-        .chars()
-        .find(|&c| unrenderable(c))
-    {
-        return Err(format!("anchor must not contain {c:?}: {anchor:?} (§2.4)"));
-    }
-    let slug = if let Some(rest) = landmark {
-        rest.to_owned()
-    } else {
-        // `<path>#<symbol>` — the symbol is the tail past the last `#`.
-        let symbol = anchor.rsplit('#').next().unwrap_or(anchor);
-        collapse_symbol(symbol)
-    };
-    if is_valid_slug(&slug) {
-        Ok(slug)
-    } else {
-        Err(format!(
-            "anchor {anchor:?} derives the slug {slug:?}, which is not a valid slug \
-             (§2.5: {SLUG_LEXEME})"
-        ))
-    }
-}
-
-/// The §2.5 slug lexeme, quoted in error messages.
-const SLUG_LEXEME: &str = "[a-z0-9]+(-[a-z0-9]+)*";
-
-/// Lowercase `symbol` and collapse every maximal run of non-`[a-z0-9]` to a single
-/// `-`, stripping leading/trailing `-` (§2.4 `<path>#<symbol>` derivation).
-fn collapse_symbol(symbol: &str) -> String {
-    let mut out = String::new();
-    let mut pending_dash = false;
-    for c in symbol.chars() {
-        if c.is_ascii_alphanumeric() {
-            if pending_dash && !out.is_empty() {
-                out.push('-');
-            }
-            out.push(c.to_ascii_lowercase());
-            pending_dash = false;
-        } else {
-            pending_dash = true;
-        }
-    }
-    out
-}
-
-/// The ADR number an authored `decided_by` token names (§2.6): the digits after
-/// [`DECISION_PREFIX`], which must be non-empty and all ASCII. Anything else — the
-/// pre-0.3.0 ADR-path form included — is a §5.3 input error message.
-pub fn decision_number(token: &str) -> std::result::Result<&str, String> {
-    let digits = token.strip_prefix(DECISION_PREFIX).unwrap_or_default();
-    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        Ok(digits)
-    } else {
-        Err(format!(
-            "decided_by entry {token:?} is not a decision reference; write \
-             \"{DECISION_PREFIX}<NNNN>\" — the glyph, one space, and the ADR number as \
-             its filename zero-pads it (§2.6)"
-        ))
-    }
-}
-
-/// Whether `addr` is a well-formed claim address `<node-id>/<slug>` (§2.4/§2.5): at
-/// least one `/`, a valid slug after the last one, and a non-empty, normalizable node
-/// id before it. The §2.5 silent-prose rule turns a `false` here into "this `⊨` is
-/// prose", never an error.
-#[must_use]
-pub fn is_claim_address(addr: &str) -> bool {
-    let Some((node, slug)) = addr.rsplit_once('/') else {
-        return false;
-    };
-    !node.is_empty() && is_valid_slug(slug) && normalize_id(node).is_ok()
-}
-
-/// The §2.5 slug lexeme check: one or more `[a-z0-9]` groups joined by single `-`,
-/// with no leading, trailing, or doubled hyphen.
-#[must_use]
-pub fn is_valid_slug(slug: &str) -> bool {
-    if slug.is_empty() || slug.starts_with('-') || slug.ends_with('-') {
-        return false;
-    }
-    let mut prev_dash = false;
-    for c in slug.chars() {
-        match c {
-            'a'..='z' | '0'..='9' => prev_dash = false,
-            '-' if !prev_dash => prev_dash = true,
-            _ => return false,
-        }
-    }
-    true
+const fn unrenderable(ch: char) -> bool {
+    ch != ' ' && (ch.is_whitespace() || ch.is_control())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn claim(anchor: &str) -> Claim {
-        let slug = derive_slug(anchor).expect("valid anchor in fixture");
-        Claim::authored(
-            ClaimKind::Invariant,
-            "prose".to_owned(),
-            anchor.to_owned(),
-            None,
-            slug,
-        )
-    }
-
     fn node(id: &str, source: &str, claims: &[&str]) -> Node {
         Node {
-            kind: NodeKind::Component,
-            id: id.to_owned(),
-            purpose: None,
-            commands: BTreeMap::new(),
-            invariants: claims.iter().map(|a| claim(a)).collect(),
-            hazards: Vec::new(),
-            edges: Edges::default(),
             budget: None,
-            source: PathBuf::from(source),
-            extracted_imports: Vec::new(),
+            commands: BTreeMap::new(),
             contains: Vec::new(),
+            edges: Edges::default(),
+            extracted_imports: Vec::new(),
+            hazards: Vec::new(),
+            id: id.to_owned(),
+            invariants: claims
+                .iter()
+                .map(|anchor| {
+                    Claim::authored(
+                        ClaimKind::Invariant,
+                        "prose".to_owned(),
+                        (*anchor).to_owned(),
+                        None,
+                        derive_slug(anchor).expect("valid anchor in fixture"),
+                    )
+                })
+                .collect(),
+            kind: NodeKind::Component,
+            purpose: None,
+            source: PathBuf::from(source),
         }
     }
 
@@ -718,12 +836,12 @@ mod tests {
 
     #[test]
     fn normalize_id_rejects_parent_segments() {
-        normalize_id("apps/../etc").unwrap_err();
+        assert!(normalize_id("apps/../etc").is_err(), "parent segment");
     }
 
     #[test]
     fn normalize_id_rejects_absolute_paths() {
-        normalize_id("/etc/passwd").unwrap_err();
+        assert!(normalize_id("/etc/passwd").is_err(), "absolute path");
     }
 
     // ─── claim slugs (§2.4/§2.5) ──────────────────────────────────────────────
@@ -770,8 +888,11 @@ mod tests {
 
     #[test]
     fn claim_address_needs_a_node_id_and_a_slug_tail() {
-        assert!(is_claim_address("billing/refund-cap"));
-        assert!(is_claim_address("apps/web/lib/billing/refund-cap"));
+        assert!(is_claim_address("billing/refund-cap"), "short form");
+        assert!(
+            is_claim_address("apps/web/lib/billing/refund-cap"),
+            "full form"
+        );
     }
 
     #[test]
@@ -784,7 +905,7 @@ mod tests {
 
     #[test]
     fn derive_slug_rejects_symbol_with_no_alphanumerics() {
-        derive_slug("m.ex#___").unwrap_err();
+        assert!(derive_slug("m.ex#___").is_err(), "no alphanumerics");
     }
 
     // ─── duplicate-id gate (§2.1) ─────────────────────────────────────────────

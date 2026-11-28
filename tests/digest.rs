@@ -5,8 +5,6 @@
 //! scope isolation) are unit tests over `anchors::digest_for_claim` on inline
 //! sources.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

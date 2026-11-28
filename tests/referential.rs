@@ -3,8 +3,6 @@
 //! an inherited `GIT_*_PATHSPECS=1`;
 //! an `exhaustiveness.exclude` glob (§3.4) matches as its gitignore spelling reads.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::{BIN, Fixture, isolate_git};

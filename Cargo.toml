@@ -2,6 +2,7 @@
 name = "stele-cli"
 version = "0.3.0"
 edition = "2024"
+autotests = false
 description = "stele — typed agent-doc graph reconciled against extracted code truth"
 license-file = "LICENSE.md"
 categories = ["command-line-utilities", "development-tools"]
@@ -15,6 +16,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "stele"
 path = "src/main.rs"
+
+[[test]]
+name = "main"
+path = "tests/main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

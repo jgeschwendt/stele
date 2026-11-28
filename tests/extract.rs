@@ -6,8 +6,6 @@
 //! dropped, an external package is ignored, duplicates collapse, and the arrays
 //! are deterministic across builds.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

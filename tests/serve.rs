@@ -1,7 +1,5 @@
 //! The MCP tier — `stele serve` (SPEC §5.2), driven end-to-end against the real binary.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::{BIN, Fixture, isolate_git};

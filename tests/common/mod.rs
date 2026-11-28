@@ -81,31 +81,6 @@ pub struct RunResult {
     pub stdout: String,
 }
 
-/// The tree a [`Fixture`] starts from: `From<Seed>` and `Default` are the second callers
-/// that keep `acme` and `bare` off `single_call_fn` in a test crate calling one of them once.
-#[derive(Clone, Copy, Debug)]
-pub enum Seed {
-    /// `tests/fixtures/acme`, committed.
-    Acme,
-    /// An empty git repo.
-    Bare,
-}
-
-impl Default for Fixture {
-    fn default() -> Self {
-        Self::acme()
-    }
-}
-
-impl From<Seed> for Fixture {
-    fn from(seed: Seed) -> Self {
-        match seed {
-            Seed::Acme => Self::acme(),
-            Seed::Bare => Self::bare(),
-        }
-    }
-}
-
 impl Fixture {
     /// A fresh copy of `tests/fixtures/acme`, committed as the clean baseline.
     pub fn acme() -> Self {

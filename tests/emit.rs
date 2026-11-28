@@ -5,8 +5,6 @@
 //! pins the failure modes — malformed markers and a missing region (exit 2), region
 //! divergence (exit 1), index determinism, and the `--claude-rules` opt-in.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

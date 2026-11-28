@@ -5,8 +5,6 @@
 //! purely diagnostic: stdout, the exit code, and the `--json` envelope stay byte-identical
 //! (machine consumers are unaffected). These tests pin the four boundary cases.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

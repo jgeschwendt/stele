@@ -5,8 +5,6 @@
 //! build racing on a shared temp lock (F13), and the one-line empty-region form being
 //! rejected (F14).
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common;

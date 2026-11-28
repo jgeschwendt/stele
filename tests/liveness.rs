@@ -9,8 +9,6 @@
 //! the child PATH through a `stub-bin` of exit-0 stubs (mise, mix, cargo, …), so these
 //! probes are identical on a dev box and a bare CI host.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::{BIN, Fixture, isolate_git};

@@ -2,8 +2,6 @@
 //! against `stele::config` (defaults, overrides, unknown-key rejection); the envelope
 //! is exercised end-to-end through the built binary (shape + exit agreement).
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

@@ -3,8 +3,6 @@
 //! version, missing lock). Input-error cases land in Phase B (plan step 7); the clean and
 //! assertion-failure cases need the assertion suite (Phase D). Ignored until then.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common;

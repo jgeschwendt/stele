@@ -7,8 +7,6 @@
 //! commit. Every case builds a clean baseline, mutates WITHOUT a rebuild (so the lock's
 //! `verified` watermark is the point of comparison), then asserts `check`/`blame`.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

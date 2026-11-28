@@ -13,6 +13,7 @@ use crate::model::{DECISION_PREFIX, NodeKind, PURPOSE_MAX_CHARS, Result, SteleEr
 use crate::parse;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::fs::{create_dir_all, write};
 use std::path::{Path, PathBuf};
 
 /// The empty generated region `init` writes (§3.1/§7): the bare one-line form, with no
@@ -42,6 +43,13 @@ const UNDERCOVER_MARKER_CONTENT: &str = "stele undercover\n";
 /// (and a summary that says unstaged), never a post-write abort; nothing to stage, no
 /// claim. `init` never deletes content, never writes inside a generated region, and never
 /// writes the lock.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::single_call_fn,
+        reason = "verb entry dispatched once from the command table"
+    )
+)]
 pub(super) fn init(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
     // `--undercover` (§3.5) forks init to the overlay scaffold; without it, normal init is
     // byte-identical to today.
@@ -76,13 +84,32 @@ pub(super) fn init(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
     // block and region is left byte-identical (the acme idempotency oracle). These are
     // already VCS-tracked, so they never hit the gitignore pre-filter.
     for rel in &tracked {
-        ensure_region_for_block(work, rel, &mut written)?;
+        // a non-AGENTS.md file, a blockless file (nothing to route), a symlink out of the tree
+        // (never written through), or a file that already has a region is left byte-identical;
+        // the written path is recorded for staging so the next `stele build` sees the change
+        if rel.file_name().is_none_or(|name| name != "AGENTS.md") {
+            continue;
+        }
+        let Some(rel) = in_tree_target(work, rel) else {
+            continue;
+        };
+        let contents = read_node_source(&work.join(&rel), &rel)?;
+        // Ok(None) is "no stele block" — a blockless file declares no node and needs no
+        // region; Ok(Some)/Err both mean a block is present.
+        if matches!(parse::parse_agents_file(&rel, &contents), Ok(None))
+            || parse::find_region(&rel, &contents)?.is_some()
+        {
+            continue;
+        }
+        write(work.join(&rel), append_empty_region(&contents))
+            .map_err(|err| SteleError::internal(format!("write {}: {err}", rel.display())))?;
+        written.push(rel.to_string_lossy().replace('\\', "/"));
     }
     // One batch, after every write — staging is best-effort (a warning, never an abort).
     let stage: Vec<String> = kept
         .iter()
-        .filter(|t| !tracked.contains(t))
-        .map(|t| t.to_string_lossy().replace('\\', "/"))
+        .filter(|path| !tracked.contains(path))
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
         .chain(written.iter().cloned())
         .collect();
     let staged = match (!stage.is_empty()).then(|| git_add(work, &stage)) {
@@ -112,11 +139,15 @@ pub(super) fn init(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
 /// (6) scaffold the overlay root system node plus one container per proposable top dir, leaving
 /// any existing overlay file untouched. No `git add`, no `git check-ignore` filter — the overlay
 /// is never tracked, so `git status` stays clean. Re-running is idempotent (exit 0).
+#[expect(
+    clippy::single_call_fn,
+    reason = "the `--undercover` branch of init, entered only on that flag"
+)]
 fn init_undercover(ws: &Workspace) -> Result<CommandOutput> {
     let work = &ws.work;
     // (1) Home = parent of the canonicalized git common dir (as [`resolve_workspace`] resolves
     // it); a non-repo cwd is the same exit-2 input error the tracked scan would give.
-    let (common, home) = &graph_home(work).ok_or_else(|| {
+    let (common, home) = graph_home(work).ok_or_else(|| {
         SteleError::input_msg(
             "not a git repository (stele undercover roots its private graph at the git common dir)",
         )
@@ -126,7 +157,7 @@ fn init_undercover(ws: &Workspace) -> Result<CommandOutput> {
     // `<superproject>/.git/modules/<name>`, so the home would fall INSIDE the superproject's
     // `.git` — the overlay and marker would land in version-control internals. A `.git` component
     // anywhere in the resolved home covers every submodule shape → exit 2, no write. (v2 concern.)
-    if home.components().any(|c| c.as_os_str() == ".git") {
+    if home.components().any(|part| part.as_os_str() == ".git") {
         return Err(SteleError::input_msg(
             "undercover mode does not support submodule checkouts (the git common dir lives \
              inside the superproject)",
@@ -142,11 +173,11 @@ fn init_undercover(ws: &Workspace) -> Result<CommandOutput> {
     // it before the marker so that if `info/exclude` cannot be written (a read-only `.git/info`),
     // init aborts having created nothing: no marker, no overlay, nothing to leak into `git status`.
     // Gitignore entries for not-yet-existent paths are harmless. This is the ordering guarantee.
-    ensure_info_exclude(common)?;
+    ensure_info_exclude(&common)?;
 
     // (5) Marker — its presence is what selects undercover mode on every later invocation.
     // `<home>/.stele/undercover` (= UNDERCOVER_MARKER), creating `.stele/`.
-    write_under_root(home, LOCK_DIR, "undercover", UNDERCOVER_MARKER_CONTENT)?;
+    write_under_root(&home, LOCK_DIR, "undercover", UNDERCOVER_MARKER_CONTENT)?;
 
     // (6) Overlay scaffold: reuse the normal-init proposal set verbatim against the tracked
     // roster. Post-guard `existing` is empty (no tracked node), so every top dir is proposed.
@@ -190,7 +221,14 @@ fn scaffold_overlay_node(
 /// see it (§2.4) — skipping keeps `init` from leaving an orphaned, unstageable file (and
 /// from aborting mid-scaffold when the later `git add` rejects it).
 fn skip_if_ignored(root: &Path, path: &str) -> Result<bool> {
-    if git_check_ignore(root, path)? {
+    // `git check-ignore` (§2.4): exit 0 = ignored, 1 = not ignored; any other status counts as
+    // "not ignored" so the scaffold proceeds, and a spawn failure is a §5.3 internal error;
+    // `./` keeps a leading `:` a directory name, as check-ignore refuses literal mode
+    if git::run(root, "check-ignore", &["-q", "--", &format!("./{path}")])?
+        .status
+        .code()
+        == Some(0)
+    {
         eprintln!(
             "stele init: {path} is matched by a .gitignore — skipped (an ignored path can never \
              be tracked, so stele build would never see it)"
@@ -198,41 +236,6 @@ fn skip_if_ignored(root: &Path, path: &str) -> Result<bool> {
         return Ok(true);
     }
     Ok(false)
-}
-
-/// Whether `git check-ignore` matches `path` (§2.4). Exit 0 = ignored, 1 = not ignored;
-/// any other status is treated as "not ignored" so the scaffold proceeds. A spawn failure
-/// is a §5.3 internal error.
-fn git_check_ignore(root: &Path, path: &str) -> Result<bool> {
-    // `./` keeps a leading `:` a directory name: check-ignore refuses literal mode.
-    let output = git::run(root, "check-ignore", &["-q", "--", &format!("./{path}")])?;
-    Ok(output.status.code() == Some(0))
-}
-
-/// Append an empty generated region to an already-authored AGENTS.md that carries a
-/// stele block but no region (§3.1), at an in-tree symlink's target. A non-AGENTS.md file,
-/// a blockless file (nothing to route), a symlink out of the tree (never written through),
-/// or a file that already has a region is left byte-identical. Records the path for staging so the next `stele build` sees the change.
-fn ensure_region_for_block(root: &Path, rel: &Path, written: &mut Vec<String>) -> Result<()> {
-    if rel.file_name().is_none_or(|name| name != "AGENTS.md") {
-        return Ok(());
-    }
-    let Some(rel) = &in_tree_target(root, rel) else {
-        return Ok(());
-    };
-    let contents = read_node_source(&root.join(rel), rel)?;
-    // Ok(None) is "no stele block" — a blockless file declares no node and needs no
-    // region; Ok(Some)/Err both mean a block is present.
-    if matches!(parse::parse_agents_file(rel, &contents), Ok(None)) {
-        return Ok(());
-    }
-    if parse::find_region(rel, &contents)?.is_some() {
-        return Ok(());
-    }
-    std::fs::write(root.join(rel), append_empty_region(&contents))
-        .map_err(|e| SteleError::internal(format!("write {}: {e}", rel.display())))?;
-    written.push(rel.to_string_lossy().replace('\\', "/"));
-    Ok(())
 }
 
 /// `contents` plus a trailing empty region (§3.1): a blank-line separator then the router
@@ -253,7 +256,13 @@ pub(super) fn existing_node_dirs(root: &Path, tracked: &[PathBuf]) -> Result<BTr
         let contents = read_node_source(&root.join(rel), rel)?;
         // Ok(None) is "no stele block"; Ok(Some)/Err both mean a block is present.
         if !matches!(parse::parse_agents_file(rel, &contents), Ok(None)) {
-            dirs.insert(declaring_dir_str(rel));
+            // the declaring directory as a string (`""` = repo root)
+            dirs.extend([match rel.parent() {
+                Some(dir) if !dir.as_os_str().is_empty() => {
+                    dir.to_string_lossy().replace('\\', "/")
+                }
+                _ => String::new(),
+            }]);
         }
     }
     Ok(dirs)
@@ -272,13 +281,15 @@ fn proposable_top_dirs(
     existing: &BTreeSet<String>,
     adr_dir: &str,
 ) -> Vec<String> {
-    let mut tops: BTreeSet<String> = BTreeSet::new();
-    for path in tracked {
-        let rel = path.to_string_lossy().replace('\\', "/");
-        if let Some((top, _)) = rel.split_once('/') {
-            tops.insert(top.to_owned());
-        }
-    }
+    let tops: BTreeSet<String> = tracked
+        .iter()
+        .filter_map(|path| {
+            path.to_string_lossy()
+                .replace('\\', "/")
+                .split_once('/')
+                .map(|(top, _)| top.to_owned())
+        })
+        .collect();
     tops.into_iter()
         .filter(|top| {
             let reserved = assert::IGNORED_DIRS.contains(&top.as_str());
@@ -311,61 +322,52 @@ fn scaffold_node(
         Some(existing) if !matches!(parse::parse_agents_file(&target, &existing), Ok(None)) => {
             return Ok(Some(target));
         }
-        Some(existing) => prepend_skeleton(rel_path, &existing, kind)?,
-        None => new_skeleton_file(rel_path, root, kind),
+        // prose-only file: the skeleton goes after any leading `# heading` (the first non-empty
+        // line, ATX), every existing byte kept (blank lines after the heading dropped to the
+        // extent a single separator is re-added), then an empty region if the file has none
+        Some(existing) => {
+            let trimmed = existing.trim_start_matches(['\n', '\r']);
+            // a single line is a heading with no body, or bare prose
+            let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
+            let (heading, body) = if first.starts_with('#') {
+                (
+                    format!("{}\n\n", first.trim_end()),
+                    rest.trim_start_matches(['\n', '\r']),
+                )
+            } else {
+                (String::new(), existing.as_str())
+            };
+            let out = format!("{heading}{}\n{body}", skeleton_block(kind));
+            match parse::find_region(Path::new(rel_path), &out)? {
+                Some(_) => out,
+                None => append_empty_region(&out),
+            }
+        }
+        // a brand-new node file: `# <name>` heading (the declaring directory's final segment,
+        // or the repo directory name for the root system node), the skeleton block, then an
+        // empty generated region
+        None => {
+            let name = match rel_path.rsplit_once('/') {
+                Some((dir, _)) => dir.rsplit('/').next().unwrap_or(dir).to_owned(),
+                None => root
+                    .canonicalize()
+                    .ok()
+                    .and_then(|path| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| "root".to_owned()),
+            };
+            format!("# {name}\n\n{}\n{EMPTY_REGION}", skeleton_block(kind))
+        }
     };
     // `full` is `root` joined with a file path, so it always has a parent.
-    std::fs::create_dir_all(full.parent().unwrap_or(root))
-        .map_err(|e| SteleError::internal(format!("create dir for {rel_path}: {e}")))?;
-    std::fs::write(&full, contents)
-        .map_err(|e| SteleError::internal(format!("write {rel_path}: {e}")))?;
+    create_dir_all(full.parent().unwrap_or(root))
+        .map_err(|err| SteleError::internal(format!("create dir for {rel_path}: {err}")))?;
+    write(&full, contents)
+        .map_err(|err| SteleError::internal(format!("write {rel_path}: {err}")))?;
     written.push(target.to_string_lossy().replace('\\', "/"));
     Ok(None)
-}
-
-/// A brand-new node AGENTS.md (§7): `# <name>` heading, the skeleton block, then an
-/// empty generated region.
-fn new_skeleton_file(rel_path: &str, root: &Path, kind: NodeKind) -> String {
-    let name = node_display_name(rel_path, root);
-    format!("# {name}\n\n{}\n{EMPTY_REGION}", skeleton_block(kind))
-}
-
-/// Prepend the skeleton block to a prose-only file (§7): keep a leading `# heading`
-/// first, then the block, then every existing byte of prose, then an empty region if
-/// the file carries none. Preserves all prior content.
-fn prepend_skeleton(rel_path: &str, prose: &str, kind: NodeKind) -> Result<String> {
-    let (heading, body) = split_leading_heading(prose);
-    let mut out = String::new();
-    if let Some(heading) = heading {
-        out.push_str(heading);
-        out.push_str("\n\n");
-    }
-    out.push_str(&skeleton_block(kind));
-    out.push('\n');
-    out.push_str(body);
-    // Append an empty region only when the (now-combined) file has none.
-    Ok(match parse::find_region(Path::new(rel_path), &out)? {
-        Some(_) => out,
-        None => append_empty_region(&out),
-    })
-}
-
-/// Split a leading `# heading` line off the front of a file: `(Some(heading), rest)`
-/// when the first non-empty line is an ATX heading, else `(None, whole)`. The rest
-/// keeps its bytes verbatim (leading blank lines after the heading are dropped from
-/// `rest` only to the extent the reassembler re-adds a single separator).
-fn split_leading_heading(prose: &str) -> (Option<&str>, &str) {
-    let trimmed = prose.trim_start_matches(['\n', '\r']);
-    // A single line is a heading with no body, or bare prose.
-    let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
-    if first.starts_with('#') {
-        (
-            Some(first.trim_end()),
-            rest.trim_start_matches(['\n', '\r']),
-        )
-    } else {
-        (None, prose)
-    }
 }
 
 /// The skeleton `stele` block (§7): the required `kind` active, every other typed field
@@ -378,37 +380,16 @@ fn skeleton_block(kind: NodeKind) -> String {
     )
 }
 
-/// The `# heading` name for a scaffolded node: the declaring directory's final segment,
-/// or the repo directory name for the root system node.
-fn node_display_name(rel_path: &str, root: &Path) -> String {
-    match rel_path.rsplit_once('/') {
-        Some((dir, _)) => dir.rsplit('/').next().unwrap_or(dir).to_owned(),
-        None => root
-            .canonicalize()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "root".to_owned()),
-    }
-}
-
-/// A tracked AGENTS.md's declaring directory as a string (`""` = repo root).
-fn declaring_dir_str(rel: &Path) -> String {
-    match rel.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_string_lossy().replace('\\', "/"),
-        _ => String::new(),
-    }
-}
-
 /// Detect the repo's ADR directory (§10.5): the first of [`ADR_DIRS`] holding a tracked
 /// `NNNN-*.md`, else the greenfield default `adr/` for the skeleton's `decided_by` hint.
 fn detect_adr_dir(tracked: &[PathBuf]) -> String {
     let paths: Vec<String> = tracked
         .iter()
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
         .collect();
     ADR_DIRS
         .iter()
-        .find(|dir| paths.iter().any(|p| adr_number(dir, p).is_some()))
+        .find(|dir| paths.iter().any(|path| adr_number(dir, path).is_some()))
         .map_or_else(|| ADR_DIRS[0].to_owned(), ToString::to_string)
 }
 
@@ -418,12 +399,19 @@ fn detect_adr_dir(tracked: &[PathBuf]) -> String {
 /// warning naming the paths to stage by hand, NEVER a post-write abort (`init` still
 /// exits 0). Ignored targets were pre-filtered by [`skip_if_ignored`], so the common
 /// failure mode is already gone. Returns that warning; `None` when the paths staged.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::single_call_fn,
+        reason = "taken lazily, only when something was written, and exercised directly by a test"
+    )
+)]
 fn git_add(root: &Path, paths: &[String]) -> Option<String> {
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
     let why = match git::output(root, "add --", &paths) {
         Ok(output) if output.status.success() => return None,
         Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        Err(e) => format!("could not run git: {e}"),
+        Err(err) => format!("could not run git: {err}"),
     };
     Some(format!(
         "stele init: `git add` failed: {why}\n  stage the scaffold yourself so stele build sees it: git add -- {}",
@@ -435,35 +423,22 @@ fn git_add(root: &Path, paths: &[String]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::cli::Mode;
-    use std::process::Command;
-
-    /// A normal-mode workspace rooted at `root` — `home` and `work` the identical path,
-    /// the only mode a direct verb call exercises (§3.5). Mirrors what [`resolve_workspace`]
-    /// returns for a normal checkout, without the `resolve_workspace` git spawn.
-    fn normal_workspace(root: &Path) -> Workspace {
-        Workspace {
-            common: root.to_path_buf(),
-            home: root.to_path_buf(),
-            mode: Mode::Normal,
-            work: root.to_path_buf(),
-        }
-    }
+    use std::{fs::read_to_string, process::Command};
 
     /// Run `git` in `root`, asserting success — the tracked-file/staging surface `init`
     /// needs (§2.4). Kept minimal: `init` reads `git ls-files` and calls `git add`.
     /// Repo-locating vars are dropped — under a git hook, an inherited `GIT_DIR`
     /// would point the fixture's git at the host repo.
     fn git(root: &Path, args: &[&str]) {
-        let mut cmd = Command::new("git");
-        for var in [
-            "GIT_COMMON_DIR",
-            "GIT_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_WORK_TREE",
-        ] {
-            cmd.env_remove(var);
-        }
-        let out = cmd.args(args).current_dir(root).output().expect("run git");
+        let out = Command::new("git")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("run git");
         assert!(out.status.success(), "git {args:?}: {out:?}");
     }
 
@@ -490,13 +465,20 @@ mod tests {
         git(root, &["config", "user.name", "t"]);
 
         let authored = "# proj\n\n```stele\nkind: system\npurpose: demo\n```\n\nsome prose\n";
-        std::fs::write(root.join("AGENTS.md"), authored).unwrap();
+        write(root.join("AGENTS.md"), authored).unwrap();
         git(root, &["add", "-A"]);
         git(root, &["commit", "-m", "seed"]);
 
-        let ws = normal_workspace(root);
-        init(&ws, &["init"]).unwrap();
-        let after = std::fs::read_to_string(root.join("AGENTS.md")).unwrap();
+        // a normal-mode workspace rooted at `root`: `home` and `work` the identical path, the
+        // only mode a direct verb call exercises (§3.5)
+        let ws = Workspace {
+            common: root.to_path_buf(),
+            home: root.to_path_buf(),
+            mode: Mode::Normal,
+            work: root.to_path_buf(),
+        };
+        drop(init(&ws, &["init"]).unwrap());
+        let after = read_to_string(root.join("AGENTS.md")).unwrap();
         // Authored bytes are preserved verbatim as a prefix; a region now exists.
         assert!(
             after.starts_with(authored),
@@ -509,11 +491,8 @@ mod tests {
             "no region appended:\n{after}"
         );
         // Second init leaves the file byte-identical (region already present).
-        init(&ws, &["init"]).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(root.join("AGENTS.md")).unwrap(),
-            after
-        );
+        drop(init(&ws, &["init"]).unwrap());
+        assert_eq!(read_to_string(root.join("AGENTS.md")).unwrap(), after);
     }
 
     /// `append_empty_region` inserts a blank-line separator then the router markers, and

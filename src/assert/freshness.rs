@@ -1,9 +1,10 @@
-//! Freshness (§4.5): region-digest drift or churn since the lock's `verified`
-//! watermark, the staling-commit walk, and `stele blame` (§5.1), which reuses both.
+//! Freshness (§4.5): region-digest drift or churn since the lock's `verified` watermark.
+//!
+//! Also the staling-commit walk, and `stele blame` (§5.1), which reuses both.
 
 use super::{Context, Finding};
-use crate::anchors::{self, RegionDigest};
-use crate::config::{AssertionClass, Config};
+use crate::anchors;
+use crate::config::AssertionClass;
 use crate::git::run as git;
 use crate::lock::{Lock, LockVerified};
 use crate::model::{Claim, ClaimLookup, Graph, Node, Resolution, Result, SYSTEM_ID, SteleError};
@@ -18,8 +19,76 @@ const SHORT_DIGEST_LEN: usize = 4;
 /// The horizontal-ellipsis (U+2026) that terminates a short digest (EXAMPLE 8.4).
 const DIGEST_ELLIPSIS: char = '…';
 
-/// The freshness class (§4.5). For every RESOLVED claim carrying a `verified` watermark
-/// in the committed lock:
+/// Why a digest-backed claim staled (§4.5).
+///
+/// The three honest outcomes of the walk:
+///   • `Commit`             — the oldest committed version whose digest diverges;
+///   • `HistoryUnavailable` — the watermark commit is not in this repo's history (a
+///                            shallow / fetch-depth 1 clone), so the walk cannot run — an
+///                            uncommitted-edit claim would be a LIE (F11/F12);
+///   • `Uncommitted`        — no committed version diverges AND the working tree differs
+///                            from HEAD, so a local uncommitted edit is the cause.
+#[derive(Clone)]
+enum Staling {
+    /// The oldest committed version whose digest diverges.
+    Commit(StalingCommit),
+    /// The watermark commit is absent from this repo's history.
+    HistoryUnavailable,
+    /// A local edit the tree carries over HEAD.
+    Uncommitted,
+}
+
+/// A commit that staled a claim: its short sha and subject (EXAMPLE 8.4
+/// `b8e02d1 "loosen cap for partial captures"`).
+#[derive(Clone)]
+struct StalingCommit {
+    /// The abbreviated sha.
+    short: String,
+    /// The commit subject line.
+    subject: String,
+}
+
+impl Staling {
+    /// The `--json` `staling_commit` value (§5.3): the commit object, `null` for a local
+    /// edit, or a `{status}` marker when history is unavailable.
+    fn into_json(self) -> Value {
+        match self {
+            Self::Commit(commit) => json!({ "sha": commit.short, "subject": commit.subject }),
+            Self::HistoryUnavailable => json!({ "status": "history-unavailable" }),
+            Self::Uncommitted => Value::Null,
+        }
+    }
+
+    /// The `staling commit: …` attribution line (§4.5).
+    ///
+    /// `blame_hint` appends the `stele blame <addr>` pointer the freshness finding carries
+    /// (EXAMPLE 8.4); `stele blame`'s own render omits it.
+    fn line(self, addr: &str, blame_hint: bool) -> String {
+        let hint = if blame_hint {
+            format!(" — `stele blame {addr}`")
+        } else {
+            String::new()
+        };
+        match self {
+            Self::Commit(commit) => {
+                format!(
+                    "staling commit: {} {:?}{hint}",
+                    commit.short, commit.subject
+                )
+            }
+            Self::HistoryUnavailable => {
+                format!("staling commit: history unavailable (shallow clone?){hint}")
+            }
+            Self::Uncommitted => {
+                format!("staling commit: (uncommitted working-tree change){hint}")
+            }
+        }
+    }
+}
+
+/// The freshness class (§4.5), over every RESOLVED claim carrying a `verified` watermark.
+///
+/// The watermark is the committed lock's.
 /// - Parser-backed (a stamped `digest`): recompute the bound region's digest from the
 ///   CURRENT working tree; a drift stales the claim — UNLESS `enforced_by` backs it, in
 ///   which case its guard (run by the same CI) is the freshness proof and the digest
@@ -29,7 +98,11 @@ const DIGEST_ELLIPSIS: char = '…';
 ///   file since `verified.sha`, thresholded by `freshness.churn_threshold` (prose-only)
 ///   or the longer `freshness.enforced_leash` (`enforced_by`-backed), with per-node
 ///   overrides (§3.4). An unset threshold disables the fallback for that claim.
-pub(super) fn freshness(ctx: &Context) -> Result<Vec<Finding>> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the class entry the dispatcher in mod.rs calls"
+)]
+pub(super) fn freshness(ctx: &Context<'_>) -> Result<Vec<Finding>> {
     let claims: Vec<_> = ctx
         .graph
         .nodes
@@ -41,7 +114,7 @@ pub(super) fn freshness(ctx: &Context) -> Result<Vec<Finding>> {
                 .map(move |claim| (node, claim))
         })
         .collect();
-    par_map(&claims, |(node, claim)| freshness_claim(ctx, node, claim))
+    par_map(&claims, |&(node, claim)| freshness_claim(ctx, node, claim))
         .into_iter()
         .filter_map(Result::transpose)
         .collect()
@@ -49,7 +122,11 @@ pub(super) fn freshness(ctx: &Context) -> Result<Vec<Finding>> {
 
 /// The freshness verdict for one claim (§4.5), or `None` when it is fresh, unresolved,
 /// unwatermarked, exempt, or (parser-less) below/without a churn threshold.
-fn freshness_claim(ctx: &Context, node: &Node, claim: &Claim) -> Result<Option<Finding>> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the callback `par_map` runs per claim"
+)]
+fn freshness_claim(ctx: &Context<'_>, node: &Node, claim: &Claim) -> Result<Option<Finding>> {
     // Unresolved/ambiguous anchors are §4.1's finding, never freshness's.
     let resolved = claim.resolved.as_ref();
     let Some(resolved) = resolved.filter(|_| claim.resolution == Resolution::Resolved) else {
@@ -60,139 +137,113 @@ fn freshness_claim(ctx: &Context, node: &Node, claim: &Claim) -> Result<Option<F
         return Ok(None);
     };
     let file = resolved_file(resolved);
+    let addr = claim_address(ctx.graph, &node.id, &claim.slug);
 
-    match &verified.digest {
-        // Parser-backed: AST-region digest staling.
-        Some(old_digest) => {
-            // `enforced_by`-backed claims are exempt from digest-staling (EXAMPLE 8.4).
-            if claim.enforced_by.is_some() {
-                return Ok(None);
-            }
-            let current = anchors::region_digest_for_claim(ctx.root, &claim.anchor, resolved)?;
-            let Some(current) = current.filter(|c| &c.digest != old_digest) else {
-                return Ok(None);
-            };
-            let staling = staling_commit(ctx.root, file, &claim.anchor, &verified.sha, old_digest)?;
-            Ok(Some(digest_drift_finding(
-                ctx.graph, node, claim, verified, old_digest, &current, staling,
-            )))
+    // Parser-backed: AST-region digest staling (EXAMPLE 8.4).
+    if let Some(old_digest) = verified.digest.as_ref() {
+        // `enforced_by`-backed claims are exempt from digest-staling.
+        if claim.enforced_by.is_some() {
+            return Ok(None);
         }
-        // Parser-less: churn-count fallback, region granularity = the anchored file (v1).
-        None => {
-            let Some(threshold) =
-                churn_threshold(ctx.config, &node.id, claim.enforced_by.is_some())
-            else {
-                return Ok(None);
-            };
-            // A watermark absent from history (shallow clone) makes churn uncountable —
-            // `verified_sha..HEAD` would silently yield 0 and pass a possibly-staled claim
-            // (F11). Report the honest failure instead.
-            if !sha_reachable(ctx.root, &verified.sha)? {
-                return Ok(Some(history_unavailable_finding(
-                    ctx.graph, node, claim, verified, file,
-                )));
-            }
-            let count = churn_count(ctx.root, file, &verified.sha)?;
-            if count <= threshold as usize {
-                return Ok(None);
-            }
-            Ok(Some(churn_finding(
-                ctx.graph, node, claim, verified, file, count, threshold,
-            )))
-        }
+        let Some(current) = anchors::region_digest_for_claim(ctx.root, &claim.anchor, resolved)?
+            .filter(|region| &region.digest != old_digest)
+        else {
+            return Ok(None);
+        };
+        let staling = staling_commit(ctx.root, file, &claim.anchor, &verified.sha, old_digest)?;
+        // the §8.4 digest-drift finding: the `AST digest … changed` message, the
+        // verified/now detail, the staling-commit pointer, and the re-affirm fix
+        return Ok(Some(
+            Finding::error(
+                AssertionClass::Freshness,
+                Some(node.id.clone()),
+                format!("claim {addr} — AST digest of enclosing region changed"),
+            )
+            .detail(format!(
+                "verified at {} (digest {}), region {} now digests {}",
+                short_sha(&verified.sha),
+                short_digest(old_digest),
+                current.name,
+                short_digest(&current.digest),
+            ))
+            .detail(staling.line(&addr, true))
+            .fix("re-read the region, re-affirm or amend the claim, `stele build` re-stamps {sha, digest}"),
+        ));
     }
+
+    // Parser-less: churn-count fallback, region granularity = the anchored file (v1). The
+    // churn threshold (§3.4/§4.5) is `enforced_leash` for an `enforced_by`-backed claim
+    // (the longer leash — the guard is the proof), else `churn_threshold`; a per-node
+    // override (`[freshness.node."<id>"]`) wins over the global; both unset disables the
+    // fallback for that claim.
+    let node_cfg = ctx.config.freshness.node.get(&node.id);
+    let threshold = if claim.enforced_by.is_some() {
+        node_cfg
+            .and_then(|over| over.enforced_leash)
+            .or(ctx.config.freshness.enforced_leash)
+    } else {
+        node_cfg
+            .and_then(|over| over.churn_threshold)
+            .or(ctx.config.freshness.churn_threshold)
+    };
+    let Some(threshold) = threshold else {
+        return Ok(None);
+    };
+    // A watermark absent from history (shallow clone) makes churn uncountable —
+    // `verified_sha..HEAD` would silently yield 0 and pass a possibly-staled claim
+    // (F11). Report the honest failure instead.
+    if !sha_reachable(ctx.root, &verified.sha)? {
+        return Ok(Some(history_unavailable_finding(
+            ctx.graph, node, claim, verified, file,
+        )));
+    }
+    let count = churn_count(ctx.root, file, &verified.sha)?;
+    if count <= usize::try_from(threshold).unwrap_or(usize::MAX) {
+        return Ok(None);
+    }
+    // the parser-less churn-fallback finding (§4.5): the file crossed its leash. Region
+    // granularity is the whole anchored file (a documented v1 limitation).
+    Ok(Some(
+        Finding::error(
+            AssertionClass::Freshness,
+            Some(node.id.clone()),
+            format!("claim {addr} — anchored file churned {count} commits past its freshness leash {threshold}"),
+        )
+        .detail(format!(
+            "verified at {}; {file} (parser-less, file-granularity) changed in {count} commit(s) > leash {threshold} — `stele blame {addr}`",
+            short_sha(&verified.sha),
+        ))
+        .fix("re-read the region, re-affirm or amend the claim, `stele build` re-stamps {sha}"),
+    ))
 }
 
 /// The committed lock's `verified` watermark for a claim, matched by node id + slug
 /// (§4.5); `None` when the claim was never stamped (unresolved at last `build`).
-fn committed_verified<'a>(
-    committed: &'a Lock,
+fn committed_verified<'lock>(
+    committed: &'lock Lock,
     node_id: &str,
     slug: &str,
-) -> Option<&'a LockVerified> {
+) -> Option<&'lock LockVerified> {
     committed
         .nodes
         .get(node_id)?
         .claims
         .iter()
-        .find(|c| c.id == slug)?
+        .find(|claim| claim.id == slug)?
         .verified
         .as_ref()
-}
-
-/// The churn threshold for a parser-less claim (§3.4/§4.5): `enforced_leash` for an
-/// `enforced_by`-backed claim (the longer leash — the guard is the proof), else
-/// `churn_threshold`. A per-node override (`[freshness.node."<id>"]`) wins over the
-/// global; both unset → `None` disables the fallback for that claim.
-fn churn_threshold(config: &Config, node_id: &str, enforced: bool) -> Option<u32> {
-    let node_cfg = config.freshness.node.get(node_id);
-    if enforced {
-        node_cfg
-            .and_then(|n| n.enforced_leash)
-            .or(config.freshness.enforced_leash)
-    } else {
-        node_cfg
-            .and_then(|n| n.churn_threshold)
-            .or(config.freshness.churn_threshold)
-    }
-}
-
-/// The §8.4 digest-drift finding: the `AST digest … changed` message, the verified/now
-/// detail, the staling-commit pointer, and the re-affirm fix.
-fn digest_drift_finding(
-    graph: &Graph,
-    node: &Node,
-    claim: &Claim,
-    verified: &LockVerified,
-    old_digest: &str,
-    current: &RegionDigest,
-    staling: Staling,
-) -> Finding {
-    let addr = claim_address(graph, &node.id, &claim.slug);
-    let staling_line = staling.line(&addr, true);
-    Finding::error(
-        AssertionClass::Freshness,
-        Some(node.id.clone()),
-        format!("claim {addr} — AST digest of enclosing region changed"),
-    )
-    .detail(format!(
-        "verified at {} (digest {}), region {} now digests {}",
-        short_sha(&verified.sha),
-        short_digest(old_digest),
-        current.name,
-        short_digest(&current.digest),
-    ))
-    .detail(staling_line)
-    .fix("re-read the region, re-affirm or amend the claim, `stele build` re-stamps {sha, digest}")
-}
-
-/// The parser-less churn-fallback finding (§4.5): the file crossed its leash. Region
-/// granularity is the whole anchored file (a documented v1 limitation).
-fn churn_finding(
-    graph: &Graph,
-    node: &Node,
-    claim: &Claim,
-    verified: &LockVerified,
-    file: &str,
-    count: usize,
-    threshold: u32,
-) -> Finding {
-    let addr = claim_address(graph, &node.id, &claim.slug);
-    Finding::error(
-        AssertionClass::Freshness,
-        Some(node.id.clone()),
-        format!("claim {addr} — anchored file churned {count} commits past its freshness leash {threshold}"),
-    )
-    .detail(format!(
-        "verified at {}; {file} (parser-less, file-granularity) changed in {count} commit(s) > leash {threshold} — `stele blame {addr}`",
-        short_sha(&verified.sha),
-    ))
-    .fix("re-read the region, re-affirm or amend the claim, `stele build` re-stamps {sha}")
 }
 
 /// The shallow-clone freshness finding (§4.5): the watermark commit is not in this repo's
 /// history, so churn is uncountable — an honest failure rather than a silent pass (F11).
 /// Points at the fetch-depth fix.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::single_call_fn,
+        reason = "the unit test below calls it directly"
+    )
+)]
 fn history_unavailable_finding(
     graph: &Graph,
     node: &Node,
@@ -213,66 +264,13 @@ fn history_unavailable_finding(
     .fix("fetch full history (git fetch --unshallow, or actions/checkout with fetch-depth: 0), then re-run stele check")
 }
 
-// ─── the staling-commit walk (§4.5, `stele blame`) ─────────────────────────────
-
-/// A commit that staled a claim: its short sha and subject (EXAMPLE 8.4
-/// `b8e02d1 "loosen cap for partial captures"`).
-struct StalingCommit {
-    short: String,
-    subject: String,
-}
-
-/// Why a digest-backed claim staled (§4.5), the three honest outcomes of the walk:
-///   • `Commit`             — the oldest committed version whose digest diverges;
-///   • `Uncommitted`        — no committed version diverges AND the working tree differs
-///                            from HEAD, so a local uncommitted edit is the cause;
-///   • `HistoryUnavailable` — the watermark commit is not in this repo's history (a
-///                            shallow / fetch-depth 1 clone), so the walk cannot run — an
-///                            uncommitted-edit claim would be a LIE (F11/F12).
-enum Staling {
-    Commit(StalingCommit),
-    HistoryUnavailable,
-    Uncommitted,
-}
-
-impl Staling {
-    /// The `staling commit: …` attribution line (§4.5). `blame_hint` appends the
-    /// `stele blame <addr>` pointer the freshness finding carries (EXAMPLE 8.4); `stele
-    /// blame`'s own render omits it.
-    fn line(&self, addr: &str, blame_hint: bool) -> String {
-        let hint = if blame_hint {
-            format!(" — `stele blame {addr}`")
-        } else {
-            String::new()
-        };
-        match self {
-            Self::Commit(c) => format!("staling commit: {} {:?}{hint}", c.short, c.subject),
-            Self::HistoryUnavailable => {
-                format!("staling commit: history unavailable (shallow clone?){hint}")
-            }
-            Self::Uncommitted => {
-                format!("staling commit: (uncommitted working-tree change){hint}")
-            }
-        }
-    }
-
-    /// The `--json` `staling_commit` value (§5.3): the commit object, `null` for a local
-    /// edit, or a `{status}` marker when history is unavailable.
-    fn to_json(&self) -> Value {
-        match self {
-            Self::Commit(c) => json!({ "sha": c.short, "subject": c.subject }),
-            Self::HistoryUnavailable => json!({ "status": "history-unavailable" }),
-            Self::Uncommitted => Value::Null,
-        }
-    }
-}
-
-/// The commit that staled a digest-backed claim (§4.5): walk every commit touching the
-/// anchored `file` from `verified_sha` forward to `HEAD`, recomputing the bound-def
-/// digest at each (`git show <sha>:<file>` → parse → digest), and return the FIRST
-/// (oldest) whose digest diverges from `verified_digest`. When no committed version
-/// diverges the drift is a working-tree edit — but ONLY when the tree actually differs
-/// from HEAD; a `verified_sha` absent from history (shallow clone) yields
+/// The commit that staled a digest-backed claim (§4.5).
+///
+/// Walk every commit touching the anchored `file` from `verified_sha` forward to `HEAD`,
+/// recomputing the bound-def digest at each (`git show <sha>:<file>` → parse → digest),
+/// and return the FIRST (oldest) whose digest diverges from `verified_digest`. When no
+/// committed version diverges the drift is a working-tree edit — but ONLY when the tree
+/// actually differs from HEAD; a `verified_sha` absent from history (shallow clone) yields
 /// `HistoryUnavailable`, never a false "uncommitted" attribution (F12).
 fn staling_commit(
     root: &Path,
@@ -281,29 +279,57 @@ fn staling_commit(
     verified_sha: &str,
     verified_digest: &str,
 ) -> Result<Staling> {
-    let Some(commits) = commits_touching(root, file, verified_sha)? else {
+    // The commits touching `file` in `(verified_sha, HEAD]`, newest first. `None` when
+    // `verified_sha` is unreachable (a shallow clone, or a hand-edited `""` whose
+    // `..HEAD` range lists nothing) or not a commit — reported as `HistoryUnavailable`,
+    // never silently swallowed, never read as "no commits".
+    let listed = if sha_reachable(root, verified_sha)? {
+        let range = format!("{verified_sha}..HEAD");
+        Some(git(root, "rev-list", &[&range, "--", file])?).filter(|output| output.status.success())
+    } else {
+        None
+    };
+    let Some(listed) = listed else {
         return Ok(Staling::HistoryUnavailable);
     };
+    let commits = String::from_utf8_lossy(&listed.stdout);
     // `git rev-list` is newest-first; the staling commit is the OLDEST divergence.
-    for sha in commits.iter().rev() {
+    for sha in commits.split_whitespace().rev() {
         // File absent at this commit → the region did not exist → divergent.
-        let diverges = git_show(root, sha, file)?.is_none_or(|contents| {
-            anchors::region_digest_of_source(anchor, file, &contents)
-                .map(|region| region.digest)
-                .as_deref()
-                != Some(verified_digest)
-        });
+        let blob = git(root, "show", &[&format!("{sha}:{file}")])?;
+        let diverges = blob
+            .status
+            .success()
+            .then_some(blob.stdout)
+            .is_none_or(|contents| {
+                anchors::region_digest_of_source(anchor, file, &contents)
+                    .map(|region| region.digest)
+                    .as_deref()
+                    != Some(verified_digest)
+            });
         if diverges {
-            return Ok(Staling::Commit(commit_meta(root, sha)?));
+            let meta = git(root, "show -s", &["--format=%s", sha])?;
+            return Ok(Staling::Commit(StalingCommit {
+                short: short_sha(sha).to_owned(),
+                subject: String::from_utf8_lossy(&meta.stdout).trim().to_owned(),
+            }));
         }
     }
     // No committed version diverges: a genuine uncommitted edit iff the tree differs from
-    // HEAD; otherwise history is unavailable (never claim an edit that is not there).
-    if working_tree_differs(root, file)? {
-        Ok(Staling::Uncommitted)
-    } else {
-        Ok(Staling::HistoryUnavailable)
-    }
+    // HEAD (`git diff --quiet`: exit 1 = differ, exit 0 = identical; any other status, e.g.
+    // an unborn HEAD, is "no diff" so we never assert an edit we cannot prove); otherwise
+    // history is unavailable (never claim an edit that is not there).
+    Ok(
+        if git(root, "diff --quiet", &["HEAD", "--", file])?
+            .status
+            .code()
+            == Some(1)
+        {
+            Staling::Uncommitted
+        } else {
+            Staling::HistoryUnavailable
+        },
+    )
 }
 
 /// Whether the watermark commit `sha` is present in this repo's object database (§4.5).
@@ -313,32 +339,6 @@ fn staling_commit(
 /// an uncommitted edit (F12).
 fn sha_reachable(root: &Path, sha: &str) -> Result<bool> {
     Ok(git(root, "cat-file -e", &[sha])?.status.success())
-}
-
-/// Whether `file`'s working-tree bytes differ from HEAD (§4.5), via `git diff --quiet
-/// HEAD -- <file>`: exit 1 = differ, exit 0 = identical. Any other status (e.g. unborn
-/// HEAD) is treated as "no diff" so the caller does not assert a local edit it cannot
-/// prove.
-fn working_tree_differs(root: &Path, file: &str) -> Result<bool> {
-    let output = git(root, "diff --quiet", &["HEAD", "--", file])?;
-    Ok(output.status.code() == Some(1))
-}
-
-/// The commits touching `file` in `(verified_sha, HEAD]`, newest first (§4.5); `None`
-/// when `verified_sha` is unreachable ([`sha_reachable`]: a shallow clone, or a hand-edited
-/// `""` whose `..HEAD` range lists nothing) or not a commit, which the caller reports as
-/// `Staling::HistoryUnavailable` — never silently swallowed, never read as "no commits".
-fn commits_touching(root: &Path, file: &str, verified_sha: &str) -> Result<Option<Vec<String>>> {
-    if !sha_reachable(root, verified_sha)? {
-        return Ok(None);
-    }
-    let range = format!("{verified_sha}..HEAD");
-    let output = git(root, "rev-list", &[&range, "--", file])?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(output
-        .status
-        .success()
-        .then(|| stdout.split_whitespace().map(str::to_owned).collect()))
 }
 
 /// The count of commits touching `file` since `verified_sha` (§4.5 churn fallback),
@@ -351,30 +351,16 @@ fn churn_count(root: &Path, file: &str, verified_sha: &str) -> Result<usize> {
     Ok(count.filter(|_| output.status.success()).unwrap_or(0))
 }
 
-/// The blob of `file` at commit `sha` (`git show <sha>:<file>`), or `None` when the
-/// path did not exist at that commit.
-fn git_show(root: &Path, sha: &str, file: &str) -> Result<Option<Vec<u8>>> {
-    let output = git(root, "show", &[&format!("{sha}:{file}")])?;
-    Ok(output.status.success().then_some(output.stdout))
-}
-
-/// A commit's short sha + subject line (`git show -s --format=%s`) for the §4.5 render.
-fn commit_meta(root: &Path, sha: &str) -> Result<StalingCommit> {
-    let output = git(root, "show -s", &["--format=%s", sha])?;
-    Ok(StalingCommit {
-        short: short_sha(sha).to_owned(),
-        subject: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-    })
-}
-
-// ─── `stele blame` (§5.1) ──────────────────────────────────────────────────────
-
 /// `stele blame <node-id>/<slug>` (§5.1, §4.5): resolve the claim (full or abbreviated
 /// node-id), read its committed `verified` watermark, and report the staling-commit
 /// walk — STALE with the staling commit, up-to-date otherwise, or a parser-less churn
 /// count. Returns `(human summary, --json data)`; an unresolved/ambiguous address is a
 /// §5.3 input error (exit 2).
-pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the `stele blame` entry gate.rs calls"
+)]
+pub fn blame(ctx: &Context<'_>, address: &str) -> Result<(String, Value)> {
     let claim_ref = match ctx.graph.resolve_claim(address) {
         ClaimLookup::Found(found) => found,
         ClaimLookup::Ambiguous => {
@@ -400,7 +386,7 @@ pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
             json!({ "claim": addr, "node": node_id, "status": "unverified" }),
         ));
     };
-    let Some(resolved) = &claim.resolved else {
+    let Some(resolved) = claim.resolved.as_ref() else {
         return Ok((
             format!("{addr}: anchor no longer resolves — run stele build"),
             json!({ "claim": addr, "node": node_id, "status": "unresolved" }),
@@ -408,12 +394,13 @@ pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
     };
     let file = resolved_file(resolved);
 
-    if let Some(old_digest) = &verified.digest {
+    if let Some(old_digest) = verified.digest.as_ref() {
         let current = anchors::region_digest_for_claim(ctx.root, &claim.anchor, resolved)?;
         match current {
             Some(region) if &region.digest != old_digest => {
                 let staling =
                     staling_commit(ctx.root, file, &claim.anchor, &verified.sha, old_digest)?;
+                let staling_json = staling.clone().into_json();
                 let staling_line = staling.line(&addr, false);
                 let summary = format!(
                     "{addr}: STALE — region {} digest drifted\n  verified at {} (digest {}) → now {}\n  {}",
@@ -431,18 +418,19 @@ pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
                     "verified_sha": verified.sha,
                     "old_digest": old_digest,
                     "new_digest": region.digest,
-                    "staling_commit": staling.to_json(),
+                    "staling_commit": staling_json,
                 });
                 Ok((summary, data))
             }
-            region => {
-                let name = region.map(|r| r.name);
+            other => {
+                let name = other.map(|region| region.name);
                 let summary = format!(
                     "{addr}: up to date — verified at {} (digest {}){}",
                     short_sha(&verified.sha),
                     short_digest(old_digest),
-                    name.as_ref()
-                        .map_or(String::new(), |n| format!(", region {n} unchanged")),
+                    name.as_ref().map_or(String::new(), |region_name| format!(
+                        ", region {region_name} unchanged"
+                    )),
                 );
                 Ok((
                     summary,
@@ -491,8 +479,6 @@ pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
     }
 }
 
-// ─── shared freshness render helpers ───────────────────────────────────────────
-
 /// The claim's display address (EXAMPLE 8.4 `billing/refund-cap`): the final-segment
 /// abbreviation when that segment names exactly one node across the graph (§2.4), else
 /// the full `<node-id>/<slug>`.
@@ -501,7 +487,7 @@ fn claim_address(graph: &Graph, node_id: &str, slug: &str) -> String {
     let unique = graph
         .nodes
         .iter()
-        .filter(|n| last_segment(&n.id) == segment)
+        .filter(|other| last_segment(&other.id) == segment)
         .count()
         == 1;
     if unique {
@@ -538,7 +524,9 @@ fn short_digest(digest: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::NodeKind;
+    use crate::model::{ClaimKind, Edges, NodeKind};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     /// P5 (F11/F12): an unreachable-watermark drift must NEVER be attributed to an
     /// uncommitted edit — the honest attribution is "history unavailable (shallow clone?)".
@@ -568,17 +556,17 @@ mod tests {
             kind: NodeKind::System,
             id: "/".to_owned(),
             purpose: None,
-            commands: std::collections::BTreeMap::new(),
+            commands: BTreeMap::new(),
             invariants: Vec::new(),
             hazards: Vec::new(),
-            edges: crate::model::Edges::default(),
+            edges: Edges::default(),
             budget: None,
-            source: std::path::PathBuf::from("AGENTS.md"),
+            source: PathBuf::from("AGENTS.md"),
             extracted_imports: Vec::new(),
             contains: Vec::new(),
         };
         let claim = Claim::authored(
-            crate::model::ClaimKind::Invariant,
+            ClaimKind::Invariant,
             "the documented rule holds".to_owned(),
             "※ doc-rule".to_owned(),
             None,
@@ -594,12 +582,17 @@ mod tests {
                 .message
                 .contains("history unavailable (shallow clone?)")
         );
-        assert!(finding.details.iter().any(|d| d.contains("notes.txt")));
+        assert!(
+            finding
+                .details
+                .iter()
+                .any(|detail| detail.contains("notes.txt"))
+        );
         assert!(
             finding
                 .fix
                 .as_deref()
-                .is_some_and(|f| f.contains("fetch-depth: 0"))
+                .is_some_and(|fix| fix.contains("fetch-depth: 0"))
         );
     }
 }

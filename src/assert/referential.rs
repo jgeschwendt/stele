@@ -3,8 +3,10 @@
 
 use super::{Context, Finding};
 use crate::config::AssertionClass;
+use crate::emit::flat;
 use crate::model::{
-    Claim, ClaimAnchor, ClaimLookup, LANDMARK_ANCHOR_PREFIX, Node, Resolution, Result, normalize_id,
+    Claim, ClaimAnchor, ClaimLookup, LANDMARK_ANCHOR_PREFIX, Resolution, Result, decision_number,
+    normalize_id,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,12 +16,17 @@ const CLAIM_COMMENT_TOKEN: &str = "⊨ ";
 /// The lowercased ADR status that fails a `decided_by` target (§2.6/§4.1).
 const SUPERSEDED_STATUS: &str = "superseded";
 
-/// The referential class (§4.1): (a) every claim anchor resolves; (b) every
-/// referenced-or-declared landmark slug has slug-match cardinality exactly 1; (c)
-/// every `decided_by` names an existing, non-superseded ADR, and each ADR id one file; (d) every `enforced_by`
-/// names a VCS-tracked file; (e) every claim-glyph comment resolves to a declared
-/// claim.
-pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
+/// The referential class (§4.1).
+///
+/// (a) every claim anchor resolves; (b) every referenced-or-declared landmark slug has
+/// slug-match cardinality exactly 1; (c) every `decided_by` names an existing,
+/// non-superseded ADR, and each ADR id one file; (d) every `enforced_by` names a
+/// VCS-tracked file; (e) every claim-glyph comment resolves to a declared claim.
+#[expect(
+    clippy::single_call_fn,
+    reason = "the class entry the dispatcher in mod.rs calls"
+)]
+pub(super) fn referential(ctx: &Context<'_>) -> Result<Vec<Finding>> {
     let graph = ctx.graph;
     let mut findings = Vec::new();
 
@@ -30,19 +37,64 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
 
     for node in &graph.nodes {
         for claim in node.invariants.iter().chain(node.hazards.iter()) {
-            if let Some(slug) = claim.anchor.strip_prefix(LANDMARK_ANCHOR_PREFIX) {
-                slugs.insert(slug.to_owned());
-            }
+            slugs.extend(
+                claim
+                    .anchor
+                    .strip_prefix(LANDMARK_ANCHOR_PREFIX)
+                    .map(str::to_owned),
+            );
 
             // (a) the anchor resolves (unresolved = 0, ambiguous = >1; §2.4).
             match claim.resolution {
-                Resolution::Unresolved => findings.push(anchor_unresolved(node, claim)),
-                Resolution::Ambiguous => findings.push(anchor_ambiguous(node, claim)),
+                // The message form matches the EXAMPLE 8.3a gallery for a landmark
+                // anchor; a `<path>#<symbol>` anchor gets the analogous "0 definitions"
+                // phrasing.
+                Resolution::Unresolved => {
+                    let message = claim.anchor.strip_prefix(LANDMARK_ANCHOR_PREFIX).map_or_else(
+                        || match split_symbol(&claim.anchor) {
+                            // Never read (anchors::resolve_symbol), so no definition
+                            // count to report.
+                            (path, _) if normalize_id(path).is_err() => format!(
+                                "anchor {} unresolved ({path} is not a repo-root-relative path, §2.4)",
+                                claim.anchor
+                            ),
+                            (path, symbol) => format!(
+                                "anchor {} unresolved (0 definitions of \"{symbol}\" in {path})",
+                                claim.anchor
+                            ),
+                        },
+                        |slug| {
+                            format!(
+                                "anchor {} unresolved (0 occurrences of \"{LANDMARK_ANCHOR_PREFIX}{slug}\")",
+                                claim.anchor
+                            )
+                        },
+                    );
+                    findings.push(
+                        Finding::error(AssertionClass::Referential, Some(node.id.clone()), message)
+                            .detail(unanchored(claim)),
+                    );
+                }
+                // Only `<path>#<symbol>` anchors can be ambiguous (>1 definitions, §2.4).
+                Resolution::Ambiguous => {
+                    let (path, symbol) = split_symbol(&claim.anchor);
+                    findings.push(
+                        Finding::error(
+                            AssertionClass::Referential,
+                            Some(node.id.clone()),
+                            format!(
+                                "anchor {} ambiguous (>1 definitions of \"{symbol}\" in {path})",
+                                claim.anchor
+                            ),
+                        )
+                        .detail(unanchored(claim)),
+                    );
+                }
                 Resolution::Pending | Resolution::Resolved => {}
             }
 
             // (d) the enforced_by artifact is a VCS-tracked file.
-            if let Some(artifact) = &claim.enforced_by
+            if let Some(artifact) = claim.enforced_by.as_ref()
                 && !ctx.tracks(artifact)?
             {
                 findings.push(Finding::error(
@@ -58,7 +110,7 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
         // (`<adrdir>/<NNNN>`, §3.2), so the number is what matches — one ADR
         // directory is detected per repo, so the tail is unambiguous.
         for target in &node.edges.decided_by {
-            let number = crate::model::decision_number(target).unwrap_or_default();
+            let number = decision_number(target).unwrap_or_default();
             match graph
                 .adrs
                 .iter()
@@ -86,7 +138,7 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
         .nodes
         .iter()
         .flat_map(|node| &node.edges.decided_by)
-        .filter_map(|target| crate::model::decision_number(target).ok())
+        .filter_map(|target| decision_number(target).ok())
         .collect();
     let mut adr_files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for adr in graph.adrs.iter().filter(|adr| {
@@ -97,7 +149,7 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
     }) {
         adr_files.entry(&adr.id).or_default().push(&adr.path);
     }
-    for (id, paths) in adr_files.iter().filter(|(_, paths)| paths.len() > 1) {
+    for (id, paths) in adr_files.iter().filter(|&(_, paths)| paths.len() > 1) {
         findings.push(Finding::error(
             AssertionClass::Referential,
             None,
@@ -157,46 +209,6 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
-/// A §4.1(a) unresolved-anchor finding (0 occurrences/definitions). The message form
-/// matches the EXAMPLE 8.3a gallery for a landmark anchor; a `<path>#<symbol>` anchor gets the
-/// analogous "0 definitions" phrasing.
-fn anchor_unresolved(node: &Node, claim: &Claim) -> Finding {
-    let message = match claim.anchor.strip_prefix(LANDMARK_ANCHOR_PREFIX) {
-        Some(slug) => format!(
-            "anchor {} unresolved (0 occurrences of \"{LANDMARK_ANCHOR_PREFIX}{slug}\")",
-            claim.anchor
-        ),
-        None => match split_symbol(&claim.anchor) {
-            // Never read (anchors::resolve_symbol), so no definition count to report.
-            (path, _) if normalize_id(path).is_err() => format!(
-                "anchor {} unresolved ({path} is not a repo-root-relative path, §2.4)",
-                claim.anchor
-            ),
-            (path, symbol) => format!(
-                "anchor {} unresolved (0 definitions of \"{symbol}\" in {path})",
-                claim.anchor
-            ),
-        },
-    };
-    Finding::error(AssertionClass::Referential, Some(node.id.clone()), message)
-        .detail(unanchored(claim))
-}
-
-/// A §4.1(a) ambiguous-anchor finding (>1 definitions; only `<path>#<symbol>` anchors
-/// can be ambiguous, §2.4).
-fn anchor_ambiguous(node: &Node, claim: &Claim) -> Finding {
-    let (path, symbol) = split_symbol(&claim.anchor);
-    Finding::error(
-        AssertionClass::Referential,
-        Some(node.id.clone()),
-        format!(
-            "anchor {} ambiguous (>1 definitions of \"{symbol}\" in {path})",
-            claim.anchor
-        ),
-    )
-    .detail(unanchored(claim))
-}
-
 /// A §4.1(e) dangling claim-comment finding, anchored at the comment's `file:line`.
 fn claim_comment_dangling(anchor: &ClaimAnchor, message: String) -> Finding {
     Finding::error(AssertionClass::Referential, None, message).location(
@@ -210,7 +222,7 @@ fn claim_comment_dangling(anchor: &ClaimAnchor, message: String) -> Finding {
 fn unanchored(claim: &Claim) -> String {
     format!(
         "claim \"{}\" is now unanchored — provenance broken",
-        crate::emit::flat(&claim.text)
+        flat(&claim.text)
     )
 }
 

@@ -6,16 +6,18 @@ mod common;
 mod tests {
     use crate::common::{BIN, Fixture, isolate_git};
     use serde_json::{Value, json};
-    use std::fs::File;
+    use std::fs::{File, remove_dir_all};
     use std::process::Command;
 
     /// Feed `messages` to `stele serve` as newline-delimited stdin, closed for EOF shutdown
     /// (§lifecycle), and parse stdout: one response per request, in order.
     fn exchange(fixture: &Fixture, messages: &[Value]) -> Vec<Value> {
-        let input = messages
+        let mut input = messages
             .iter()
-            .map(|m| format!("{m}\n"))
-            .collect::<String>();
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        input.push('\n');
         let out = fixture.run_with_stdin(&["serve"], input);
         assert_eq!(out.code, 0, "serve must exit 0 on EOF:\n{}", out.combined());
         responses(&out.stdout)
@@ -24,8 +26,8 @@ mod tests {
     fn responses(stdout: &str) -> Vec<Value> {
         stdout
             .lines()
-            .map(|l| serde_json::from_str(l).expect(l))
-            .inspect(|r: &Value| assert_eq!(r["jsonrpc"], "2.0", "{r}"))
+            .map(|line| serde_json::from_str(line).expect(line))
+            .inspect(|response: &Value| assert_eq!(response["jsonrpc"], "2.0", "{response}"))
             .collect()
     }
 
@@ -34,7 +36,9 @@ mod tests {
     }
 
     fn call(id: usize, params: Value) -> Value {
-        json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params})
+        let mut message = json!({"jsonrpc":"2.0","id":id,"method":"tools/call"});
+        message["params"] = params;
+        message
     }
 
     #[test]
@@ -58,11 +62,11 @@ mod tests {
         let tools = responses[1]["result"]["tools"].as_array().expect("tools");
         let shape: Vec<Value> = tools
             .iter()
-            .map(|t| {
+            .map(|tool| {
                 json!([
-                    t["name"],
-                    t["inputSchema"]["type"],
-                    t["inputSchema"]["required"]
+                    tool["name"],
+                    tool["inputSchema"]["type"],
+                    tool["inputSchema"]["required"]
                 ])
             })
             .collect();
@@ -80,10 +84,10 @@ mod tests {
             ])
         );
         assert!(
-            tools
-                .iter()
-                .all(|t| t["description"].as_str().is_some_and(|d| !d.is_empty())
-                    && t["inputSchema"]["additionalProperties"] == false),
+            tools.iter().all(|tool| tool["description"]
+                .as_str()
+                .is_some_and(|description| !description.is_empty())
+                && tool["inputSchema"]["additionalProperties"] == false),
             "{tools:?}"
         );
         assert_eq!(responses[2]["result"]["protocolVersion"], "2025-11-25");
@@ -149,10 +153,11 @@ mod tests {
         let messages: Vec<Value> = rows
             .iter()
             .enumerate()
-            .map(|(id, (_, params, _))| call(id, params.clone()))
+            .map(|(id, row)| call(id, row.1.clone()))
             .collect();
-        for ((argv, _, tail), response) in rows.iter().zip(exchange(&fixture, &messages)) {
-            let text = fixture.run(argv).stdout + tail;
+        for (&(argv, _, tail), response) in rows.iter().zip(exchange(&fixture, &messages)) {
+            let mut text = fixture.run(argv).stdout;
+            text.push_str(tail);
             assert_eq!(
                 response["result"],
                 json!({"content":[{"type":"text","text":text}],"isError":false}),
@@ -201,7 +206,14 @@ mod tests {
         );
         let pairs: Vec<Value> = responses
             .iter()
-            .map(|r| json!([r["id"], r["error"].get("code").unwrap_or(&r["result"])]))
+            .map(|response| {
+                json!([
+                    response["id"],
+                    response["error"]
+                        .get("code")
+                        .unwrap_or_else(|| &response["result"])
+                ])
+            })
             .collect();
         assert_eq!(
             json!(pairs),
@@ -253,7 +265,7 @@ mod tests {
         assert!(
             responses[0]["result"]["content"][0]["text"]
                 .as_str()
-                .is_some_and(|t| t.contains("run stele build") && !t.contains("exit:")),
+                .is_some_and(|text| text.contains("run stele build") && !text.contains("exit:")),
             "{}",
             responses[0]
         );
@@ -263,7 +275,7 @@ mod tests {
                 [&Value::Null, &json!(-32700)]
             );
         }
-        let out = isolate_git(
+        let broken = isolate_git(
             Command::new(BIN)
                 .arg("serve")
                 .current_dir(&fixture.root)
@@ -271,8 +283,8 @@ mod tests {
         )
         .output()
         .unwrap();
-        assert_eq!(out.status.code(), Some(3));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("stele serve: stdio error"));
+        assert_eq!(broken.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&broken.stderr).contains("stele serve: stdio error"));
     }
 
     /// `--json` is a bad flag and a non-repo cwd is refused: exit 2, stdout (reserved for
@@ -280,7 +292,7 @@ mod tests {
     #[test]
     fn cli_guards_refuse_before_serving() {
         let fixture = Fixture::bare();
-        std::fs::remove_dir_all(fixture.path(".git")).expect("de-git the fixture");
+        remove_dir_all(fixture.path(".git")).expect("de-git the fixture");
         for (args, needle) in [
             (&["serve", "--json"][..], "--json"),
             (&["serve"], "not a git repository"),

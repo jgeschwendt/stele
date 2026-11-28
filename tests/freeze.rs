@@ -10,6 +10,7 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;
+    use std::fs;
 
     /// Line 9 of `store/subscription.ex` (an alias to a billing module) is the EXAMPLE 8.1
     /// forward violation: store imports billing with no declared depends edge.
@@ -45,7 +46,7 @@ mod tests {
         fixture.write(".stele/freeze.json", "not json");
         assert_eq!(fixture.run(&["check"]).code, 2);
         fixture.delete_file(".stele/freeze.json");
-        std::fs::create_dir(fixture.path(".stele/freeze.json")).expect("baseline dir");
+        fs::create_dir_all(fixture.path(".stele/freeze.json")).expect("baseline dir");
         for args in [&["check"][..], &["check", "--freeze"]] {
             let unusable = fixture.run(args);
             assert_eq!(unusable.code, 3, "{args:?}: {}", unusable.combined());
@@ -90,13 +91,13 @@ mod tests {
         let second = fixture.read(".stele/freeze.json");
         assert_eq!(first, second, "freeze baseline diverged across runs");
 
-        let a = fixture.run(&["check"]);
-        let b = fixture.run(&["check"]);
-        assert_eq!(a.code, 0, "{}", a.combined());
-        assert_eq!(b.code, 0, "{}", b.combined());
+        let left = fixture.run(&["check"]);
+        let right = fixture.run(&["check"]);
+        assert_eq!(left.code, 0, "{}", left.combined());
+        assert_eq!(right.code, 0, "{}", right.combined());
         assert_eq!(
-            a.combined(),
-            b.combined(),
+            left.combined(),
+            right.combined(),
             "check output diverged across runs"
         );
     }

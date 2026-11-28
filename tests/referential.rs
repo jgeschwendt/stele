@@ -8,6 +8,7 @@ mod common;
 #[cfg(test)]
 mod tests {
     use crate::common::{BIN, Fixture, isolate_git};
+    use std::process::Command;
 
     /// A tracked guard under a steleignored `vendor/` passes §4.1d, whatever git's pathspec env.
     #[test]
@@ -30,7 +31,7 @@ mod tests {
             "GIT_GLOB_PATHSPECS",
             "GIT_ICASE_PATHSPECS",
         ] {
-            let status = isolate_git(std::process::Command::new(BIN).current_dir(fixture.path("")))
+            let status = isolate_git(Command::new(BIN).current_dir(fixture.path("")))
                 .args(["check", "--only", "referential"])
                 .env(var, "1")
                 .status()
@@ -44,7 +45,7 @@ mod tests {
         fixture.git(&["checkout", "-q", "-"]);
         fixture.write("vendor/guard.sh", "main\n");
         fixture.commit("main");
-        let merge = isolate_git(std::process::Command::new("git").current_dir(fixture.path("")))
+        let merge = isolate_git(Command::new("git").current_dir(fixture.path("")))
             .args([
                 "-c",
                 "user.name=t",
@@ -86,7 +87,7 @@ mod tests {
     /// `20240101-*`) leave nothing ambiguous and pass.
     #[test]
     fn duplicate_adr_number_names_both_files() {
-        for (a, b, edges) in [
+        for (first, second, edges) in [
             (
                 "Accepted",
                 "Superseded",
@@ -104,8 +105,8 @@ mod tests {
                 "AGENTS.md",
                 &format!("# root\n\n```stele\nkind: system\n{edges}```\n"),
             );
-            fixture.write("adr/0003-a.md", &format!("# a\n\nStatus: {a}\n"));
-            fixture.write("adr/0003-b.md", &format!("# b\n\nStatus: {b}\n"));
+            fixture.write("adr/0003-a.md", &format!("# a\n\nStatus: {first}\n"));
+            fixture.write("adr/0003-b.md", &format!("# b\n\nStatus: {second}\n"));
             fixture.commit("twin adrs");
             assert_eq!(fixture.run(&["build"]).code, 0);
             let check = fixture.run(&["check", "--only", "referential"]);

@@ -9,6 +9,12 @@ mod common;
 mod tests {
     use crate::common;
     use crate::common::Fixture;
+    use std::fs;
+    use std::io::{self, Write as _};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::{Command, Stdio};
 
     // P1 (F9): `stele build` on an UNBORN HEAD (git init → author files → build, no commit
     // yet — the §7 greenfield order) must succeed (exit 0), stamp every claim `verified:null`
@@ -177,8 +183,9 @@ mod tests {
             ),
         ] {
             let fixture = Fixture::acme();
-            let existing = std::fs::read_to_string(fixture.path(file)).unwrap_or_default();
-            fixture.write(file, &(existing + contents));
+            let mut text = fs::read_to_string(fixture.path(file)).unwrap_or_default();
+            text.push_str(contents);
+            fixture.write(file, &text);
             fixture.commit("an unbuildable source");
             let build = fixture.run(&["build"]);
             assert_eq!(build.code, 2, "{}", build.combined());
@@ -285,15 +292,13 @@ mod tests {
     // EAGAIN while its peer stays open (no SIGPIPE).
     #[test]
     fn stdout_failure_is_sigpipe_on_epipe_else_exit_3() {
-        use std::io::Write as _;
-        use std::os::unix::process::ExitStatusExt as _;
         let fixture = Fixture::acme();
         assert_eq!(fixture.run(&["build"]).code, 0);
-        let (reader, writer) = std::io::pipe().expect("pipe");
+        let (reader, writer) = io::pipe().expect("pipe");
         drop(reader);
-        let root = |stdout: std::process::Stdio| {
+        let root = |stdout: Stdio| {
             common::isolate_git(
-                std::process::Command::new(common::BIN)
+                Command::new(common::BIN)
                     .arg("root")
                     .current_dir(&fixture.root),
             )
@@ -301,19 +306,19 @@ mod tests {
             .output()
             .expect("spawn stele binary")
         };
-        let out = root(writer.into());
-        assert_eq!(out.status.signal(), Some(13), "{out:?}");
-        assert!(out.stderr.is_empty(), "{out:?}");
+        let broken = root(writer.into());
+        assert_eq!(broken.status.signal(), Some(13), "{broken:?}");
+        assert!(broken.stderr.is_empty(), "{broken:?}");
 
-        let (mut full, _peer) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+        let (mut full, _peer) = UnixStream::pair().expect("socketpair");
         full.set_nonblocking(true).expect("non-blocking");
         while full.write(&[0; 4096]).is_ok() {}
-        let out = root(std::os::fd::OwnedFd::from(full).into());
-        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        let blocked = root(OwnedFd::from(full).into());
+        assert_eq!(blocked.status.code(), Some(3), "{blocked:?}");
         assert!(
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&blocked.stderr)
                 .contains("stele: internal error (unexpected panic)"),
-            "{out:?}"
+            "{blocked:?}"
         );
     }
 }

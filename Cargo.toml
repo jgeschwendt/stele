@@ -4,6 +4,9 @@ version = "0.3.0"
 edition = "2024"
 description = "stele — typed agent-doc graph reconciled against extracted code truth"
 license-file = "LICENSE.md"
+categories = ["command-line-utilities", "development-tools"]
+keywords = ["agents", "docs", "graph"]
+repository ="https://github.com/jgeschwendt/stele"
 
 [lib]
 name = "stele"

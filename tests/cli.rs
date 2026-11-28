@@ -11,6 +11,14 @@ mod common;
 mod tests {
     use crate::common;
     use crate::common::Fixture;
+    use std::env::temp_dir;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+    use std::sync::mpsc::channel;
+    use std::thread::spawn;
+    use std::time::Duration;
 
     /// Build the committed lock, asserting success — the precondition every read verb needs
     /// (§5.3: a missing lock is exit 2 "run stele build").
@@ -169,12 +177,12 @@ mod tests {
 
         // The walk stops when the graph runs out, not when the depth does: u32::MAX hops
         // over an exhausted frontier ran ~100 s and blocked a single-threaded `serve`.
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            tx.send(fixture.run(&["unfold", "apps/web", "--depth", "4294967295"]))
-        });
-        let deep = rx
-            .recv_timeout(std::time::Duration::from_secs(20))
+        let (sender, receiver) = channel();
+        drop(spawn(move || {
+            sender.send(fixture.run(&["unfold", "apps/web", "--depth", "4294967295"]))
+        }));
+        let deep = receiver
+            .recv_timeout(Duration::from_secs(20))
             .expect("unfold --depth 4294967295 must stop when the graph is exhausted");
         assert_eq!(deep.code, 0, "{}", deep.combined());
         assert!(deep.stdout.contains("packages/shared"), "{}", deep.stdout);
@@ -403,12 +411,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn non_utf8_arguments_exit_2() {
-        use std::os::unix::ffi::OsStrExt as _;
         let fixture = built();
-        let bad = std::ffi::OsStr::from_bytes(b"src/\xff.rs");
+        let bad = OsStr::from_bytes(b"src/\xff.rs");
         for args in [&["invariants", "--touching"][..], &["node", "--json"]] {
             let out = common::isolate_git(
-                std::process::Command::new(common::BIN)
+                Command::new(common::BIN)
                     .args(&args[..1])
                     .arg(bad)
                     .args(&args[1..])
@@ -485,12 +492,8 @@ mod tests {
     fn touching_paths_resolve_against_the_cwd() {
         let fixture = built();
         let at = |rel: &str| fixture.path(rel).to_str().unwrap().to_owned();
-        std::os::unix::fs::symlink(
-            std::env::temp_dir(),
-            fixture.path("apps/web/lib/billing/ext"),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink("apps/web/lib/billing", fixture.path("alias")).unwrap();
+        symlink(temp_dir(), fixture.path("apps/web/lib/billing/ext")).unwrap();
+        symlink("apps/web/lib/billing", fixture.path("alias")).unwrap();
         for (dir, path, owned) in [
             ("apps/web/lib", "billing".into(), true),
             ("apps/web/lib/store", "../billing/x.ex".into(), true),

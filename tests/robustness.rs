@@ -11,12 +11,22 @@ mod common;
 mod tests {
     use crate::common;
     use crate::common::Fixture;
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
+    use std::{iter, thread};
+    use stele::lock::parse_lock;
 
     /// Bytes that are not valid UTF-8 (a stand-in for a tracked PNG/font/icon): a lone
     /// `0xff 0xfe` and the never-valid `0xc0 0xc1` continuation bytes.
     const BINARY_BLOB: [u8; 12] = [
         0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0xff, 0xfe, 0x00, 0x01, 0xc0, 0xc1,
     ];
+
+    // The number of builds raced in one repo. A fixed temp name made the loser's rename
+    // ENOENT (exit 3); enough parallelism reliably provoked the old collision.
+    const CONCURRENT_BUILDS: usize = 24;
 
     // ─── F1: a tracked binary must not abort the scan (§2.4) ──────────────────────
 
@@ -26,7 +36,7 @@ mod tests {
     fn tracked_binary_file_does_not_abort_the_scan() {
         let fixture = Fixture::bare();
         fixture.write("AGENTS.md", "# root\n\n```stele\nkind: system\n```\n");
-        std::fs::write(fixture.path("logo.png"), BINARY_BLOB).expect("write binary blob");
+        fs::write(fixture.path("logo.png"), BINARY_BLOB).expect("write binary blob");
         fixture.commit("root node plus a tracked binary");
 
         // `migrate` skips it the same way (§5.1 scan scope).
@@ -49,7 +59,7 @@ mod tests {
                 "```stele\nkind: component\n```\n",
             );
         }
-        std::fs::write(fixture.path("a/x.py"), b"# caf\xe9\nimport b\n").expect("write latin-1");
+        fs::write(fixture.path("a/x.py"), b"# caf\xe9\nimport b\n").expect("write latin-1");
         fixture.write("b/__init__.py", "def f():\n    return 1\n");
         fixture.commit("a latin-1 source importing an undeclared node");
         assert_eq!(fixture.run(&["build"]).code, 0);
@@ -77,11 +87,11 @@ mod tests {
             ]
             .concat()
         };
-        std::fs::write(fixture.path("x.py"), source(0xe9)).expect("write latin-1");
+        fs::write(fixture.path("x.py"), source(0xe9)).expect("write latin-1");
         fixture.commit("a latin-1 anchored source");
         assert_eq!(fixture.run(&["build"]).code, 0);
         fixture.commit("lock");
-        std::fs::write(fixture.path("x.py"), source(0xe8)).expect("write latin-1");
+        fs::write(fixture.path("x.py"), source(0xe8)).expect("write latin-1");
         fixture.commit("swap one latin-1 byte");
         let check = fixture.run(&["check"]);
         assert_eq!(check.code, 1, "{}", check.combined());
@@ -98,8 +108,8 @@ mod tests {
     fn invalid_utf8_node_source_is_a_hard_input_error() {
         let fixture = Fixture::bare();
         fixture.write("AGENTS.md", "# root\n\n```stele\nkind: system\n```\n");
-        std::fs::create_dir_all(fixture.path("lib")).expect("create lib dir");
-        std::fs::write(
+        fs::create_dir_all(fixture.path("lib")).expect("create lib dir");
+        fs::write(
             fixture.path("lib/AGENTS.md"),
             b"# lib \xff\xfe\n\n```stele\nkind: container\n```\n",
         )
@@ -157,25 +167,29 @@ mod tests {
 
     // ─── F13: concurrent builds must not collide on the temp lock (§5.3) ──────────
 
-    // The number of builds raced in one repo. A fixed temp name made the loser's rename
-    // ENOENT (exit 3); enough parallelism reliably provoked the old collision.
-    const CONCURRENT_BUILDS: usize = 24;
-
     #[test]
     fn concurrent_builds_do_not_collide_on_the_temp_lock() {
         let fixture = Fixture::bare();
         fixture.write("AGENTS.md", "# root\n\n```stele\nkind: system\n```\n");
         fixture.commit("root node");
 
-        let codes: Vec<i32> = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..CONCURRENT_BUILDS)
-                .map(|_| scope.spawn(|| fixture.run(&["build"]).code))
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        let codes: Vec<i32> = thread::scope(|scope| {
+            #[expect(
+                clippy::needless_collect,
+                reason = "every thread must spawn before the first join, or the builds serialize and never race"
+            )]
+            let handles: Vec<_> =
+                iter::repeat_with(|| scope.spawn(|| fixture.run(&["build"]).code))
+                    .take(CONCURRENT_BUILDS)
+                    .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
         });
 
         assert!(
-            codes.iter().all(|&c| c == 0),
+            codes.iter().all(|&code| code == 0),
             "a concurrent build failed (temp-lock collision): {codes:?}"
         );
     }
@@ -232,7 +246,7 @@ mod tests {
     fn leading_bom_is_skipped_in_node_package_and_ignore_files() {
         let fixture = Fixture::bare();
         fixture.write("AGENTS.md", "\u{feff}```stele\nkind: system\n```\n");
-        std::fs::write(
+        fs::write(
             fixture.path(".steleignore"),
             b"\xef\xbb\xbfghost/\n# vendored by Ren\xe9\n",
         )
@@ -258,7 +272,7 @@ mod tests {
         assert_eq!(fixture.run(&["init"]).code, 0);
         assert_eq!(fixture.read("AGENTS.md").matches("kind:").count(), 1);
         assert_eq!(fixture.run(&["build"]).code, 0);
-        let lock = stele::lock::parse_lock(&fixture.read(".stele/graph.lock")).unwrap();
+        let lock = parse_lock(&fixture.read(".stele/graph.lock")).unwrap();
         assert_eq!(
             lock.nodes.keys().collect::<Vec<_>>(),
             ["/", "shared", "web"]
@@ -337,8 +351,7 @@ mod tests {
     fn committed_dangling_symlink_with_source_ext_does_not_abort() {
         let fixture = Fixture::bare();
         fixture.write("AGENTS.md", "# root\n\n```stele\nkind: system\n```\n");
-        std::os::unix::fs::symlink("nonexistent-target", fixture.path("dead.rs"))
-            .expect("create dangling symlink");
+        symlink("nonexistent-target", fixture.path("dead.rs")).expect("create dangling symlink");
         fixture.commit("root node plus a committed dangling .rs symlink");
 
         let build = fixture.run(&["build"]);
@@ -358,22 +371,22 @@ mod tests {
         let fixture = Fixture::bare();
         let outside = tempfile::tempdir().unwrap();
         let block = "# x\n\n```stele\nkind: system\n```\n";
-        std::fs::write(outside.path().join("root.md"), block).unwrap();
-        std::fs::write(outside.path().join("lib.md"), "# lib\n").unwrap();
-        std::fs::create_dir(fixture.path("lib")).unwrap();
+        fs::write(outside.path().join("root.md"), block).unwrap();
+        fs::write(outside.path().join("lib.md"), "# lib\n").unwrap();
+        fs::create_dir_all(fixture.path("lib")).unwrap();
         for (link, target) in [("AGENTS.md", "root.md"), ("lib/AGENTS.md", "lib.md")] {
-            std::os::unix::fs::symlink(outside.path().join(target), fixture.path(link)).unwrap();
+            symlink(outside.path().join(target), fixture.path(link)).unwrap();
         }
         fixture.commit("AGENTS.md files linking out of the tree");
 
         let init = fixture.run(&["init"]);
         assert_eq!(init.code, 0, "{}", init.combined());
         assert_eq!(
-            std::fs::read_to_string(outside.path().join("root.md")).unwrap(),
+            fs::read_to_string(outside.path().join("root.md")).unwrap(),
             block
         );
         assert_eq!(
-            std::fs::read_to_string(outside.path().join("lib.md")).unwrap(),
+            fs::read_to_string(outside.path().join("lib.md")).unwrap(),
             "# lib\n"
         );
     }
@@ -387,7 +400,7 @@ mod tests {
         fixture.write("CLAUDE.md", "```stele\nkind: system\n```\n");
         fixture.write("lib/NOTES.md", "# lib\n");
         for (link, target) in [("AGENTS.md", "CLAUDE.md"), ("lib/AGENTS.md", "NOTES.md")] {
-            std::os::unix::fs::symlink(target, fixture.path(link)).unwrap();
+            symlink(target, fixture.path(link)).unwrap();
         }
         fixture.commit("AGENTS.md files linking inside the tree");
 
@@ -413,7 +426,7 @@ mod tests {
     fn stele_verb_outside_a_git_repo_is_a_clean_input_error() {
         let dir = tempfile::tempdir().expect("create non-git temp dir");
         for args in [&["build"][..], &["init", "--undercover"]] {
-            let out = std::process::Command::new(common::BIN)
+            let out = Command::new(common::BIN)
                 .args(args)
                 .current_dir(dir.path())
                 .output()
@@ -466,7 +479,7 @@ mod tests {
                 assert_eq!(fixture.run(&["build"]).code, 0);
             }
             // The file the plant's directory replaces, if any (`AGENTS.md`, `info/exclude`).
-            let _ = std::fs::remove_file(fixture.path(plant).parent().unwrap());
+            fs::remove_file(fixture.path(plant).parent().unwrap()).unwrap_or_default();
             fixture.write(plant, "not what this path should hold\n");
             let run = fixture.run(&[verb]);
             assert_eq!(run.code, 3, "{plant} {verb}: {}", run.combined());
@@ -517,12 +530,12 @@ mod tests {
         let fixture = Fixture::bare();
         fixture.write("AGENTS.md", "# root\n\n```stele\nkind: system\n```\n");
         fixture.write("adr/0001-a.md", "# 1\n\nStatus: accepted\n");
-        std::fs::write(
+        fs::write(
             fixture.path("adr/0002-b.md"),
             b"# 2\n\nStatus: rejected\nAuthor: Ren\xe9\n",
         )
         .unwrap();
-        std::os::unix::fs::symlink("../gone.md", fixture.path("adr/0003-moved.md")).unwrap();
+        symlink("../gone.md", fixture.path("adr/0003-moved.md")).unwrap();
         fixture.commit("a Latin-1 ADR and a dangling one");
         let build = fixture.run(&["build"]);
         assert_eq!(build.code, 0, "{}", build.combined());
@@ -532,7 +545,7 @@ mod tests {
             "{lock}"
         );
         fixture.commit("lock");
-        std::fs::remove_file(fixture.path("adr/0001-a.md")).unwrap();
+        fs::remove_file(fixture.path("adr/0001-a.md")).unwrap();
         let check = fixture.run(&["check"]);
         assert_eq!(check.code, 2, "{}", check.combined());
         assert!(
@@ -552,7 +565,7 @@ mod tests {
         fixture.commit("two nodes");
         assert_eq!(fixture.run(&["build"]).code, 0);
         fixture.commit("lock");
-        std::fs::remove_file(fixture.path("lib/AGENTS.md")).unwrap();
+        fs::remove_file(fixture.path("lib/AGENTS.md")).unwrap();
         for verb in ["build", "check", "init"] {
             let run = fixture.run(&[verb]);
             assert_eq!(run.code, 2, "{verb}: {}", run.combined());

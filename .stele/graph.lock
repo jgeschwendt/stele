@@ -8,7 +8,7 @@
     },
     "refund-cap": {
       "file": "tests/gallery.rs",
-      "line": 85,
+      "line": 87,
       "node": "tests"
     }
   },
@@ -25,7 +25,7 @@
           "text": "every [Cn] citation must stay licensed by research/claims.md's status for that claim — never state a `reported` claim as settled fact",
           "verified": {
             "digest": null,
-            "sha": "f3c8a3da2dea9f787fd6ab831afbd7be2214183a"
+            "sha": "fbeaf6a2de492bb47b107f421f92433362874e0d"
           }
         },
         {
@@ -37,7 +37,7 @@
           "text": "docs/spec.html outranks everything here — code and examples conform to it; changing behavior means revising the spec (and its decision log) first",
           "verified": {
             "digest": null,
-            "sha": "f3c8a3da2dea9f787fd6ab831afbd7be2214183a"
+            "sha": "fbeaf6a2de492bb47b107f421f92433362874e0d"
           }
         }
       ],

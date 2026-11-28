@@ -18,9 +18,9 @@ use std::path::Path;
 
 /// The fenced-block info-string language that marks the authored node block.
 pub(crate) const STELE_INFO: &str = "stele";
-/// CommonMark: a code fence is a run of at least this many fence characters.
+/// `CommonMark`: a code fence is a run of at least this many fence characters.
 const MIN_FENCE_LEN: usize = 3;
-/// CommonMark: an opening fence may be indented at most this many spaces.
+/// `CommonMark`: an opening fence may be indented at most this many spaces.
 const MAX_FENCE_INDENT: usize = 3;
 /// §2.2's YAML subset: the most bytes a block body may hold.
 const BODY_MAX_BYTES: usize = 64 * 1024;
@@ -44,13 +44,12 @@ pub fn parse_agents_file(rel_path: &Path, contents: &str) -> Result<Option<Node>
         // file line `fence_line + 1`, so file_line = fence_line + location.line().
         let line = e
             .location()
-            .map(|loc| block.fence_line + loc.line())
-            .unwrap_or(block.fence_line);
+            .map_or(block.fence_line, |loc| block.fence_line + loc.line());
         // Strip the crate's block-relative " at line L column C" suffix; the real
         // file position is carried by the error's own file:line.
         let message = e.to_string();
         let message = message.split(" at line ").next().unwrap_or(&message);
-        SteleError::input(rel_path, line, message.to_string())
+        SteleError::input(rel_path, line, message.to_owned())
     })?;
 
     validate(rel_path, &block, &raw)?;
@@ -125,9 +124,9 @@ enum AuthoredKind {
 impl From<AuthoredKind> for NodeKind {
     fn from(kind: AuthoredKind) -> Self {
         match kind {
-            AuthoredKind::Component => NodeKind::Component,
-            AuthoredKind::Container => NodeKind::Container,
-            AuthoredKind::System => NodeKind::System,
+            AuthoredKind::Component => Self::Component,
+            AuthoredKind::Container => Self::Container,
+            AuthoredKind::System => Self::System,
         }
     }
 }
@@ -230,12 +229,11 @@ fn validate(rel_path: &Path, block: &SteleBlock, raw: &RawBlock) -> Result<()> {
 
     for claim in raw.invariants.iter().chain(raw.hazards.iter()) {
         if claim.claim.trim().is_empty() {
-            return Err(at("claim text must be non-empty (§2.4)".to_string()));
+            return Err(at("claim text must be non-empty (§2.4)".to_owned()));
         }
         if claim.anchor.trim().is_empty() {
             return Err(at(
-                "claim anchor must be non-empty — provenance or it doesn't compile (§2.4 hearsay gate)"
-                    .to_string(),
+                "claim anchor must be non-empty — provenance or it doesn't compile (§2.4 hearsay gate)".to_owned(),
             ));
         }
         if claim
@@ -243,19 +241,19 @@ fn validate(rel_path: &Path, block: &SteleBlock, raw: &RawBlock) -> Result<()> {
             .as_deref()
             .is_some_and(|e| e.trim().is_empty())
         {
-            return Err(at("enforced_by must be non-empty (§2.4)".to_string()));
+            return Err(at("enforced_by must be non-empty (§2.4)".to_owned()));
         }
     }
 
     for allow in &raw.edges.allow {
         if allow.edge.trim().is_empty() {
             return Err(at(
-                "allow entry requires a non-empty edge target (§4.2)".to_string()
+                "allow entry requires a non-empty edge target (§4.2)".to_owned()
             ));
         }
         if allow.reason.trim().is_empty() {
             return Err(at(
-                "allow entry requires a non-empty reason (§4.2)".to_string()
+                "allow entry requires a non-empty reason (§4.2)".to_owned()
             ));
         }
     }
@@ -399,10 +397,7 @@ fn normalize_target(rel_path: &Path, block: &SteleBlock, field: &str, raw: &str)
 /// if and only if the source is the root AGENTS.md — an override can neither rename the
 /// root nor claim `/` (exit 2).
 fn resolve_id(rel_path: &Path, block: &SteleBlock, override_id: Option<&str>) -> Result<String> {
-    let dir = rel_path
-        .parent()
-        .map(Path::to_string_lossy)
-        .unwrap_or_default();
+    let dir = rel_path.parent().map_or_default(Path::to_string_lossy);
     node_id(override_id.unwrap_or(if dir.is_empty() { SYSTEM_ID } else { &dir }))
         .and_then(|id| match (dir.is_empty(), id == SYSTEM_ID) {
             (true, false) => Err("the root node's id is always `/`".into()),
@@ -549,7 +544,7 @@ fn parse_begin_marker(line: &str) -> Option<(String, usize)> {
         .split_whitespace()
         .next()
         .unwrap_or(REGION_DEFAULT_NAME)
-        .to_string();
+        .to_owned();
     Some((name, REGION_BEGIN_PREFIX.len() + close + MARKER_CLOSE.len()))
 }
 
@@ -662,7 +657,7 @@ fn scan_fences(contents: &str) -> Vec<Fence> {
 
 /// If `line` opens a fence, return `(fence_char, run_length, info_language)`. The
 /// info language is the first whitespace-delimited token after the fence run;
-/// per CommonMark a backtick fence's info may not itself contain a backtick. Shared
+/// per `CommonMark` a backtick fence's info may not itself contain a backtick. Shared
 /// with the markdown anchor scanner (§2.5), which masks fenced code before scanning. A
 /// leading BOM (U+FEFF, only ever before line 1) is not indentation or content.
 pub(crate) fn open_fence(line: &str) -> Option<(char, usize, String)> {
@@ -681,12 +676,12 @@ pub(crate) fn open_fence(line: &str) -> Option<(char, usize, String)> {
     if fence_char == '`' && info_raw.contains('`') {
         return None;
     }
-    let info = info_raw.split_whitespace().next().unwrap_or("").to_string();
+    let info = info_raw.split_whitespace().next().unwrap_or("").to_owned();
     Some((fence_char, run, info))
 }
 
 /// A closing fence: only the fence character, run length ≥ the opener's, and no
-/// trailing info (CommonMark). Shared with the markdown anchor scanner (§2.5).
+/// trailing info (`CommonMark`). Shared with the markdown anchor scanner (§2.5).
 pub(crate) fn is_close_fence(line: &str, fence_char: char, open_len: usize) -> bool {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > MAX_FENCE_INDENT {
@@ -983,7 +978,7 @@ mod tests {
                 format!("    <!-- example\n\n{live}"),
                 Some(NodeKind::System),
             ),
-            ("<!--\n```stele\nkind: component\n```\n".to_string(), None),
+            ("<!--\n```stele\nkind: component\n```\n".to_owned(), None),
         ] {
             let node = parse_agents_file(Path::new("AGENTS.md"), &contents).unwrap();
             assert_eq!(node.map(|n| n.kind), kind, "{contents}");

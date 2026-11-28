@@ -68,6 +68,7 @@ pub enum SourceKind {
 
 /// Rewrite `contents` from the pre-0.3.0 notation to the glyph notation (§2.5/§5.1),
 /// or `None` when nothing changed — the idempotence a second `stele migrate` relies on.
+#[must_use]
 pub fn rewrite(kind: SourceKind, contents: &str) -> Option<String> {
     let out = match kind {
         SourceKind::Code => rewrite_code(contents),
@@ -107,11 +108,11 @@ fn rewrite_markdown(contents: &str, node: bool) -> String {
                 fence = None;
                 in_block = false;
                 in_decided_list = false;
-                line.to_string()
+                line.to_owned()
             } else if in_block {
                 rewrite_block_line(line, &mut in_decided_list)
             } else {
-                line.to_string()
+                line.to_owned()
             }
         } else if !in_comment && let Some((fence_char, open_len, info)) = open_fence(line) {
             fence = Some((fence_char, open_len));
@@ -119,12 +120,12 @@ fn rewrite_markdown(contents: &str, node: bool) -> String {
                 block_seen = true;
                 in_block = true;
             }
-            line.to_string()
+            line.to_owned()
         } else {
             let markers = if node && !in_comment {
                 rewrite_region_markers(line)
             } else {
-                line.to_string()
+                line.to_owned()
             };
             rewrite_comment_spans(&markers, &mut in_comment)
         };
@@ -173,16 +174,13 @@ fn rewrite_tokens(fragment: &str) -> String {
                 let has_payload = payload.chars().next().is_some_and(|c| !c.is_whitespace());
                 (spaces > 0 && has_payload).then_some((token.len() + spaces, *glyph))
             });
-        match hit {
-            Some((consumed, glyph)) => {
-                out.push_str(glyph);
-                rest = &rest[consumed..];
-            }
-            None => {
-                let ch = rest.chars().next().unwrap_or_default();
-                out.push(ch);
-                rest = &rest[ch.len_utf8()..];
-            }
+        if let Some((consumed, glyph)) = hit {
+            out.push_str(glyph);
+            rest = &rest[consumed..];
+        } else {
+            let ch = rest.chars().next().unwrap_or_default();
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
         }
     }
     out
@@ -196,30 +194,24 @@ fn rewrite_comment_spans(line: &str, in_comment: &mut bool) -> String {
     let mut rest = line;
     loop {
         if *in_comment {
-            match rest.find(crate::anchors::HTML_COMMENT_CLOSE) {
-                Some(close) => {
-                    out.push_str(&rewrite_tokens(&rest[..close]));
-                    out.push_str(crate::anchors::HTML_COMMENT_CLOSE);
-                    rest = &rest[close + crate::anchors::HTML_COMMENT_CLOSE.len()..];
-                    *in_comment = false;
-                }
-                None => {
-                    out.push_str(&rewrite_tokens(rest));
-                    return out;
-                }
+            if let Some(close) = rest.find(crate::anchors::HTML_COMMENT_CLOSE) {
+                out.push_str(&rewrite_tokens(&rest[..close]));
+                out.push_str(crate::anchors::HTML_COMMENT_CLOSE);
+                rest = &rest[close + crate::anchors::HTML_COMMENT_CLOSE.len()..];
+                *in_comment = false;
+            } else {
+                out.push_str(&rewrite_tokens(rest));
+                return out;
             }
         } else {
-            match rest.find(crate::anchors::HTML_COMMENT_OPEN) {
-                Some(open) => {
-                    let consumed = open + crate::anchors::HTML_COMMENT_OPEN.len();
-                    out.push_str(&rest[..consumed]);
-                    rest = &rest[consumed..];
-                    *in_comment = true;
-                }
-                None => {
-                    out.push_str(rest);
-                    return out;
-                }
+            if let Some(open) = rest.find(crate::anchors::HTML_COMMENT_OPEN) {
+                let consumed = open + crate::anchors::HTML_COMMENT_OPEN.len();
+                out.push_str(&rest[..consumed]);
+                rest = &rest[consumed..];
+                *in_comment = true;
+            } else {
+                out.push_str(rest);
+                return out;
             }
         }
     }
@@ -240,7 +232,7 @@ fn rewrite_region_markers(line: &str) -> String {
         if rest.trim() == REGION_END {
             rest.replace(REGION_END, REGION_END_MARKER)
         } else {
-            rest.to_string()
+            rest.to_owned()
         }
     };
     let start = line.len() - line.trim_start().len();
@@ -248,10 +240,10 @@ fn rewrite_region_markers(line: &str) -> String {
         return closer(line);
     };
     if !after.starts_with([' ', '\t']) {
-        return line.to_string();
+        return line.to_owned();
     }
     let Some(close) = after.find(MARKER_CLOSE) else {
-        return line.to_string();
+        return line.to_owned();
     };
     let inner = after[..close].trim();
     let (name, annotation) = match inner.find(char::is_whitespace) {
@@ -288,7 +280,7 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
 
     if *in_list {
         if trimmed.is_empty() || trimmed.starts_with('#') {
-            return line.to_string();
+            return line.to_owned();
         }
         if let Some(item) = trimmed.strip_prefix('-')
             && item.starts_with([' ', '\t'])
@@ -303,7 +295,7 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
         let flow = uncommented(value);
         if flow.trim().is_empty() {
             *in_list = true;
-            return line.to_string();
+            return line.to_owned();
         }
         if let (Some(open), Some(close)) = (flow.find('['), flow.rfind(']'))
             && open < close
@@ -322,7 +314,7 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
         return format!("{head}{DECIDED_BY_KEY}{}", rewrite_decision_entry(value));
     }
 
-    rewrite_anchor_line(head, trimmed).unwrap_or_else(|| line.to_string())
+    rewrite_anchor_line(head, trimmed).unwrap_or_else(|| line.to_owned())
 }
 
 /// Rewrite `anchor: lm:<slug>` to `anchor: ※ <slug>` (§2.4), preserving indentation, an
@@ -330,13 +322,13 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
 /// text. `None` when the line is not an `anchor:` field or its value is not a retired
 /// landmark reference (a `path#symbol` anchor is untouched).
 fn rewrite_anchor_line(head: &str, trimmed: &str) -> Option<String> {
-    let mut key_head = head.to_string();
+    let mut key_head = head.to_owned();
     let mut rest = trimmed;
     if let Some(item) = rest.strip_prefix('-')
         && item.starts_with([' ', '\t'])
     {
         let spaces = item.len() - item.trim_start().len();
-        key_head.push_str(&rest[..1 + spaces]);
+        key_head.push_str(&rest[..=spaces]);
         rest = &item[spaces..];
     }
     let value = rest.strip_prefix(ANCHOR_KEY)?;
@@ -367,16 +359,16 @@ fn rewrite_decision_entry(raw: &str) -> String {
     let core = &kept[lead..];
     let (quote, body) = split_quotes(core);
     let Some((dir, number)) = body.rsplit_once('/') else {
-        return raw.to_string();
+        return raw.to_owned();
     };
     if dir.is_empty() || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
-        return raw.to_string();
+        return raw.to_owned();
     }
     if !dir
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
     {
-        return raw.to_string();
+        return raw.to_owned();
     }
     let migrated = requote(quote, &format!("{DECISION_PREFIX}{number}"));
     format!("{}{migrated}{}", &raw[..lead], &raw[kept.len()..])
@@ -408,7 +400,7 @@ fn split_quotes(scalar: &str) -> (Option<char>, &str) {
 fn requote(quote: Option<char>, body: &str) -> String {
     match quote {
         Some(quote) => format!("{quote}{body}{quote}"),
-        None => body.to_string(),
+        None => body.to_owned(),
     }
 }
 
@@ -428,11 +420,11 @@ mod tests {
     }
 
     fn code(contents: &str) -> String {
-        rewrite(SourceKind::Code, contents).unwrap_or_else(|| contents.to_string())
+        rewrite(SourceKind::Code, contents).unwrap_or_else(|| contents.to_owned())
     }
 
     fn node(contents: &str) -> String {
-        rewrite(SourceKind::Node, contents).unwrap_or_else(|| contents.to_string())
+        rewrite(SourceKind::Node, contents).unwrap_or_else(|| contents.to_owned())
     }
 
     // ─── comment tokens (§2.5) ───────────────────────────────────────────────
@@ -452,13 +444,13 @@ mod tests {
 
     #[test]
     fn a_widened_token_gap_collapses_to_the_one_space_shape() {
-        let src = format!("// {}   refund-cap\n", LANDMARK_TOKEN);
+        let src = format!("// {LANDMARK_TOKEN}   refund-cap\n");
         assert_eq!(code(&src), "// ※ refund-cap\n");
     }
 
     #[test]
     fn a_token_with_no_payload_is_not_a_token() {
-        let src = format!("// {}\n// {}`\n", LANDMARK_TOKEN, LANDMARK_TOKEN);
+        let src = format!("// {LANDMARK_TOKEN}\n// {LANDMARK_TOKEN}`\n");
         assert!(rewrite(SourceKind::Code, &src).is_none(), "{}", code(&src));
     }
 

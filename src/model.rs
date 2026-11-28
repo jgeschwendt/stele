@@ -134,7 +134,8 @@ pub enum NodeKind {
 
 impl NodeKind {
     /// Lowercase wire form (the lock's `kind` string, §3.2).
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Component => "component",
             Self::Container => "container",
@@ -152,7 +153,8 @@ pub enum ClaimKind {
 }
 
 impl ClaimKind {
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Hazard => "hazard",
             Self::Invariant => "invariant",
@@ -201,7 +203,8 @@ pub struct Claim {
 impl Claim {
     /// Assemble an authored claim; compiled slots start empty. `slug` is the
     /// [`derive_slug`] output for `anchor` (§2.4).
-    pub fn authored(
+    #[must_use]
+    pub const fn authored(
         kind: ClaimKind,
         text: String,
         anchor: String,
@@ -309,6 +312,7 @@ pub struct AnchorData {
 impl AnchorData {
     /// The winning occurrence for a landmark slug (§3.2): the lexicographically
     /// smallest `(file, line)`, or `None` when the slug has zero occurrences.
+    #[must_use]
     pub fn winner(&self, slug: &str) -> Option<&Occurrence> {
         self.landmarks
             .get(slug)?
@@ -364,6 +368,7 @@ impl Graph {
     }
 
     /// The territory index (§4.2): a queryable owner-lookup over the node set.
+    #[must_use]
     pub fn territory(&self) -> Territory {
         Territory::from_nodes(&self.nodes)
     }
@@ -371,6 +376,7 @@ impl Graph {
     /// Resolve a claim address (§2.4). Accepts the full `<node-id>/<slug>` and the
     /// last-path-segment abbreviation `<segment>/<slug>` (resolved only when the
     /// segment names exactly one node across the graph).
+    #[must_use]
     pub fn resolve_claim(&self, address: &str) -> ClaimLookup<'_> {
         let Some((node_part, slug)) = address.rsplit_once('/') else {
             return ClaimLookup::NotFound;
@@ -448,6 +454,7 @@ impl Territory {
     /// territory contains it (only possible when no system node was declared; a system
     /// node's `""` directory is an ancestor of every path). Non-inheriting: the
     /// deepest containing directory wins.
+    #[must_use]
     pub fn owner(&self, file: &str) -> Option<&str> {
         let file = normalize_id(file).ok()?;
         let file = if file == SYSTEM_ID { "" } else { &file };
@@ -461,6 +468,7 @@ impl Territory {
 
 /// A node's declaring directory (§4.2): the repo-root-relative parent of its source
 /// AGENTS.md, `""` for the repo root.
+#[must_use]
 pub fn declaring_dir(source: &Path) -> String {
     match source.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir.to_string_lossy().replace('\\', "/"),
@@ -471,6 +479,7 @@ pub fn declaring_dir(source: &Path) -> String {
 /// Whether territory directory `dir` (`""` = root) contains repo-relative `file`
 /// (equal, or a path-segment ancestor — `apps/web` contains `apps/web/x` but not
 /// `apps/website`).
+#[must_use]
 pub fn dir_contains(dir: &str, file: &str) -> bool {
     dir.is_empty() || file == dir || file.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
 }
@@ -511,7 +520,7 @@ pub fn normalize_id(raw: &str) -> std::result::Result<String, String> {
     }
     if segments.is_empty() {
         // Empty, "/", "./", "." all denote the system node.
-        return Ok(SYSTEM_ID.to_string());
+        return Ok(SYSTEM_ID.to_owned());
     }
     Ok(segments.join("/"))
 }
@@ -531,7 +540,7 @@ pub fn node_id(raw: &str) -> std::result::Result<String, String> {
 
 /// Whitespace other than the ASCII space, or a control character: barred from ids and anchors
 /// (§2.1, §2.4) — either could break a generated line.
-fn unrenderable(c: char) -> bool {
+const fn unrenderable(c: char) -> bool {
     c != ' ' && (c.is_whitespace() || c.is_control())
 }
 
@@ -550,13 +559,12 @@ pub fn derive_slug(anchor: &str) -> std::result::Result<String, String> {
     {
         return Err(format!("anchor must not contain {c:?}: {anchor:?} (§2.4)"));
     }
-    let slug = match landmark {
-        Some(rest) => rest.to_string(),
-        None => {
-            // `<path>#<symbol>` — the symbol is the tail past the last `#`.
-            let symbol = anchor.rsplit('#').next().unwrap_or(anchor);
-            collapse_symbol(symbol)
-        }
+    let slug = if let Some(rest) = landmark {
+        rest.to_owned()
+    } else {
+        // `<path>#<symbol>` — the symbol is the tail past the last `#`.
+        let symbol = anchor.rsplit('#').next().unwrap_or(anchor);
+        collapse_symbol(symbol)
     };
     if is_valid_slug(&slug) {
         Ok(slug)
@@ -610,6 +618,7 @@ pub fn decision_number(token: &str) -> std::result::Result<&str, String> {
 /// least one `/`, a valid slug after the last one, and a non-empty, normalizable node
 /// id before it. The §2.5 silent-prose rule turns a `false` here into "this `⊨` is
 /// prose", never an error.
+#[must_use]
 pub fn is_claim_address(addr: &str) -> bool {
     let Some((node, slug)) = addr.rsplit_once('/') else {
         return false;
@@ -619,6 +628,7 @@ pub fn is_claim_address(addr: &str) -> bool {
 
 /// The §2.5 slug lexeme check: one or more `[a-z0-9]` groups joined by single `-`,
 /// with no leading, trailing, or doubled hyphen.
+#[must_use]
 pub fn is_valid_slug(slug: &str) -> bool {
     if slug.is_empty() || slug.starts_with('-') || slug.ends_with('-') {
         return false;
@@ -642,8 +652,8 @@ mod tests {
         let slug = derive_slug(anchor).expect("valid anchor in fixture");
         Claim::authored(
             ClaimKind::Invariant,
-            "prose".to_string(),
-            anchor.to_string(),
+            "prose".to_owned(),
+            anchor.to_owned(),
             None,
             slug,
         )
@@ -652,7 +662,7 @@ mod tests {
     fn node(id: &str, source: &str, claims: &[&str]) -> Node {
         Node {
             kind: NodeKind::Component,
-            id: id.to_string(),
+            id: id.to_owned(),
             purpose: None,
             commands: BTreeMap::new(),
             invariants: claims.iter().map(|a| claim(a)).collect(),
@@ -708,12 +718,12 @@ mod tests {
 
     #[test]
     fn normalize_id_rejects_parent_segments() {
-        assert!(normalize_id("apps/../etc").is_err());
+        normalize_id("apps/../etc").unwrap_err();
     }
 
     #[test]
     fn normalize_id_rejects_absolute_paths() {
-        assert!(normalize_id("/etc/passwd").is_err());
+        normalize_id("/etc/passwd").unwrap_err();
     }
 
     // ─── claim slugs (§2.4/§2.5) ──────────────────────────────────────────────
@@ -774,7 +784,7 @@ mod tests {
 
     #[test]
     fn derive_slug_rejects_symbol_with_no_alphanumerics() {
-        assert!(derive_slug("m.ex#___").is_err());
+        derive_slug("m.ex#___").unwrap_err();
     }
 
     // ─── duplicate-id gate (§2.1) ─────────────────────────────────────────────

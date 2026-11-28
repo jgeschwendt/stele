@@ -1,8 +1,8 @@
 //! Distribution-scripts smoke test (scripts/{release,install,uninstall}.sh). Runs the
 //! hermetic `tests/install_smoke.sh` — assemble a local artifact, install it from that
-//! local dir (STELE_ARTIFACT_DIR, no network), assert `--version` runs, then uninstall.
+//! local dir (`STELE_ARTIFACT_DIR`, no network), assert `--version` runs, then uninstall.
 //! The shell script owns the assertions; this wrapper just makes `cargo test` run it and
-//! fails with the captured output on a non-zero exit. STELE_BIN hands release.sh the
+//! fails with the captured output on a non-zero exit. `STELE_BIN` hands release.sh the
 //! binary cargo already built, so no release build runs inside the suite.
 
 use std::process::Command;

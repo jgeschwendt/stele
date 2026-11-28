@@ -36,7 +36,8 @@ pub const ALL_CLASSES: [AssertionClass; 6] = [
 
 impl AssertionClass {
     /// The wire/flag name of a class (§5.1 `--only`, §5.3 `findings[].class`).
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Budget => "budget",
             Self::Exhaustiveness => "exhaustiveness",
@@ -49,6 +50,7 @@ impl AssertionClass {
 
     /// Parse a `--only <class>` value, or `None` when it names no class (the caller
     /// maps that to an exit-2 bad-flag error, §5.3).
+    #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         ALL_CLASSES.into_iter().find(|class| class.as_str() == name)
     }
@@ -64,7 +66,7 @@ pub enum Severity {
 }
 
 impl Severity {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Error => "error",
         }
@@ -101,7 +103,7 @@ pub struct Finding {
 
 impl Finding {
     /// An error finding with no details/locations/fix; the builders below add them.
-    fn error(class: AssertionClass, node: Option<String>, message: String) -> Self {
+    const fn error(class: AssertionClass, node: Option<String>, message: String) -> Self {
         Self {
             class,
             profile: None,
@@ -115,7 +117,7 @@ impl Finding {
     }
 
     /// Tag a finding with its §4.4 budget profile (`codex`/`node`/`claude`).
-    fn profile(mut self, profile: &'static str) -> Self {
+    const fn profile(mut self, profile: &'static str) -> Self {
         self.profile = Some(profile);
         self
     }
@@ -125,7 +127,7 @@ impl Finding {
     fn display_class(&self) -> String {
         match self.profile {
             Some(profile) => format!("{}[{profile}]", self.class.as_str()),
-            None => self.class.as_str().to_string(),
+            None => self.class.as_str().to_owned(),
         }
     }
 
@@ -150,6 +152,7 @@ impl Finding {
     /// `null` when absent. A §4.4 budget `profile` is folded into `message` as a
     /// leading `[codex]` tag (the envelope schema carries no profile field) so the
     /// class stays `budget` yet the profile remains machine-readable.
+    #[must_use]
     pub fn to_json(&self) -> Value {
         let message = match self.profile {
             Some(profile) => format!("[{profile}] {}", self.message),
@@ -173,6 +176,7 @@ impl Finding {
 /// `✗ <class>: <message>` line, then its locations (4-space indent, `file:line`), its
 /// detail lines (2-space indent), and its `fix:` line (2-space indent) when set. The
 /// trailing `exit 1` in the gallery is the PROCESS exit, not printed text.
+#[must_use]
 pub fn render_human(findings: &[Finding]) -> String {
     let mut out = String::new();
     for finding in findings {
@@ -225,7 +229,7 @@ pub struct Context<'a> {
 
 impl Context<'_> {
     /// Whether `rel` (a repo-root-relative POSIX path) is a VCS-tracked file (§4.1
-    /// enforced_by: tracked implies committed). Asks git, not [`Self::tracked`]: that is
+    /// `enforced_by`: tracked implies committed). Asks git, not [`Self::tracked`]: that is
     /// the `.steleignore`-filtered scan roster, and a referenced guard is not scanned.
     fn tracks(&self, rel: &str) -> Result<bool> {
         let output = crate::git::run(self.root, "ls-files -z --", &[rel])?;

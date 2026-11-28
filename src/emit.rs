@@ -48,8 +48,10 @@ const CLAIM_HAZARD: &str = "hazard";
 const CLAIM_INVARIANT: &str = "invariant";
 
 /// The engine-owned bytes strictly between a node's region markers (§3.1 item 2).
+///
 /// Deterministic: the same lock always yields byte-identical output — the property
 /// `emit --check`'s byte-diff relies on. Returns `""` for kinds that render nothing.
+#[must_use]
 pub fn render_region(lock: &Lock, node: &LockNode) -> String {
     match node.kind.as_str() {
         KIND_SYSTEM => render_root(lock, node),
@@ -77,12 +79,12 @@ fn render_root(lock: &Lock, root: &LockNode) -> String {
     let hazards_block = section(&format!("Hazards ({} active)", hazards.len()), &hazard_body);
 
     let map_block = section("Map", &router_table(&first_hop_rows(lock, root)));
-    let indexes_block = section("Indexes", &[INDEXES_LINE.to_string()]);
+    let indexes_block = section("Indexes", &[INDEXES_LINE.to_owned()]);
     let engine_block = section(
         "Engine",
         &[
-            ENGINE_LINE_ENGINE.to_string(),
-            ENGINE_LINE_NO_ENGINE.to_string(),
+            ENGINE_LINE_ENGINE.to_owned(),
+            ENGINE_LINE_NO_ENGINE.to_owned(),
         ],
     );
 
@@ -132,12 +134,14 @@ fn render_component(lock: &Lock, node: &LockNode) -> String {
 /// `.stele/index/invariants.md` (§6.1): the repo-wide invariant table. Design is not
 /// oracle-constrained; kept a compact markdown table, byte-stable, ordered by node
 /// id then claim slug.
+#[must_use]
 pub fn render_invariants_index(lock: &Lock) -> String {
     render_claims_index(lock, "Invariants", CLAIM_INVARIANT)
 }
 
 /// `.stele/index/hazards.md` (§6.1): the repo-wide hazard table, same shape as
 /// [`render_invariants_index`].
+#[must_use]
 pub fn render_hazards_index(lock: &Lock) -> String {
     render_claims_index(lock, "Hazards", CLAIM_HAZARD)
 }
@@ -154,6 +158,7 @@ pub const CLAUDE_RULE_MARKER: &str =
 /// `emit --claude-rules`). Opens with [`CLAUDE_RULE_MARKER`] (the overwrite gate), then
 /// frontmatter naming the node dir; claims are listed in the lock's slug order. Not
 /// oracle-constrained.
+#[must_use]
 pub fn render_claude_rule(id: &str, node: &LockNode) -> String {
     let mut out = format!("{CLAUDE_RULE_MARKER}\n---\nnode: {id}\n---\n\n# {id} claims\n\n");
     for claim in &node.claims {
@@ -169,9 +174,10 @@ pub fn render_claude_rule(id: &str, node: &LockNode) -> String {
 
 /// The `.claude/rules/` filename stem for a node id (§3.3): the repo root maps to
 /// `root`, every other id has its `/` separators flattened to `-`.
+#[must_use]
 pub fn rule_slug(id: &str) -> String {
     if id == SYSTEM_ID {
-        "root".to_string()
+        "root".to_owned()
     } else {
         id.replace('/', "-")
     }
@@ -182,12 +188,14 @@ pub fn rule_slug(id: &str) -> String {
 /// Node text for a one-line context (§3.1): every whitespace run, newlines included, is one
 /// space. Each generated line opens with engine bytes, so no authored text can start a line
 /// the region scanner reads as a marker or a fence.
+#[must_use]
 pub fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Node text for a markdown table cell: [`flat`], with `|` escaped (GFM splits on it even
 /// inside a code span).
+#[must_use]
 pub fn cell(text: &str) -> String {
     flat(text).replace('|', "\\|")
 }
@@ -259,7 +267,7 @@ type Row = (String, String, String, String);
 fn node_row(lock: &Lock, id: &str) -> Option<Row> {
     lock.nodes.get(id).map(|n| {
         (
-            id.to_string(),
+            id.to_owned(),
             n.kind.clone(),
             n.purpose.clone().unwrap_or_default(),
             n.source.clone(),
@@ -276,7 +284,7 @@ const ROUTER_HEADERS: [&str; ROUTER_COLUMNS] = ["node", "kind", "purpose", "unfo
 /// node. Every column is padded to its widest cell (the fixture's scheme). The
 /// `unfold` cell is the `stele unfold` pointer for the node id, or its declaring file.
 fn router_table(rows: &[Row]) -> Vec<String> {
-    let mut cells: Vec<[String; ROUTER_COLUMNS]> = vec![ROUTER_HEADERS.map(str::to_string)];
+    let mut cells: Vec<[String; ROUTER_COLUMNS]> = vec![ROUTER_HEADERS.map(str::to_owned)];
     for (id, kind, purpose, source) in rows {
         cells.push([
             id.clone(),
@@ -324,7 +332,7 @@ fn render_row(cells: &[String; ROUTER_COLUMNS], widths: &[usize; ROUTER_COLUMNS]
 fn relativize(file: &str, dir: &str) -> String {
     file.strip_prefix(&format!("{dir}/"))
         .unwrap_or(file)
-        .to_string()
+        .to_owned()
 }
 
 /// The transpose claim index body (§6.1) for one claim kind: a compact
@@ -369,6 +377,7 @@ const DOC_NAME: &str = "AGENTS.md";
 /// AGENTS.md on the path it walks, not only the ones that declare a `stele` node, so the
 /// budget chain must count them all; walking node ids alone would drop a plain AGENTS.md
 /// sitting between two nodes and let its bytes escape the truncation check (§4.4).
+#[must_use]
 pub fn chain_files(tracked: &[PathBuf], node: &Node) -> Vec<String> {
     let tracked: BTreeSet<String> = tracked
         .iter()
@@ -377,15 +386,14 @@ pub fn chain_files(tracked: &[PathBuf], node: &Node) -> Vec<String> {
     let node_dir = node
         .source
         .parent()
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
+        .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
 
     let mut files = Vec::new();
     let mut prefix = String::new();
     push_doc_if_tracked(&tracked, &prefix, &mut files);
     for segment in node_dir.split('/').filter(|s| !s.is_empty()) {
         prefix = if prefix.is_empty() {
-            segment.to_string()
+            segment.to_owned()
         } else {
             format!("{prefix}/{segment}")
         };
@@ -397,7 +405,7 @@ pub fn chain_files(tracked: &[PathBuf], node: &Node) -> Vec<String> {
 /// Push `<dir>/AGENTS.md` (`AGENTS.md` at the root) onto `files` when it is VCS-tracked.
 fn push_doc_if_tracked(tracked: &BTreeSet<String>, dir: &str, files: &mut Vec<String>) {
     let candidate = if dir.is_empty() {
-        DOC_NAME.to_string()
+        DOC_NAME.to_owned()
     } else {
         format!("{dir}/{DOC_NAME}")
     };

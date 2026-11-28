@@ -2,7 +2,7 @@
 //! Shared harness for the oracle integration tests (SPEC §5.1 pipeline, §5.3 process
 //! contract). Each test owns a fresh temp copy of a fixture, wrapped in a real git
 //! repo so scan scope (§2.4, VCS-tracked files only) and freshness (§4.5, verified
-//! {sha}) have a history to read. The built binary is invoked via CARGO_BIN_EXE_stele
+//! {sha}) have a history to read. The built binary is invoked via `CARGO_BIN_EXE_stele`
 //! with `current_dir` set to that copy — no test depends on execution order.
 
 use std::fs;
@@ -212,7 +212,7 @@ impl Fixture {
     /// captured stdout holds every newline-delimited response in request order. Same
     /// child-PATH discipline as [`Self::run`] so command resolution stays host-independent.
     pub fn run_with_stdin(&self, args: &[&str], stdin: impl AsRef<[u8]>) -> RunResult {
-        use std::io::Write;
+        use std::io::Write as _;
         let mut child = isolate_git(
             Command::new(BIN)
                 .args(args)
@@ -323,7 +323,7 @@ fn write_stub_bins(dir: &Path) {
         fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write stub bin");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::PermissionsExt as _;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod stub bin");
         }
     }
@@ -586,7 +586,7 @@ fn git_stdout_in(cwd: &Path, args: &[&str]) -> String {
         cwd.display(),
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 /// Write `contents` to `path`, creating parent directories.

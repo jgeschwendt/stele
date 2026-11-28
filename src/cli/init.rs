@@ -276,7 +276,7 @@ fn proposable_top_dirs(
     for path in tracked {
         let rel = path.to_string_lossy().replace('\\', "/");
         if let Some((top, _)) = rel.split_once('/') {
-            tops.insert(top.to_string());
+            tops.insert(top.to_owned());
         }
     }
     tops.into_iter()
@@ -382,12 +382,12 @@ fn skeleton_block(kind: NodeKind) -> String {
 /// or the repo directory name for the root system node.
 fn node_display_name(rel_path: &str, root: &Path) -> String {
     match rel_path.rsplit_once('/') {
-        Some((dir, _)) => dir.rsplit('/').next().unwrap_or(dir).to_string(),
+        Some((dir, _)) => dir.rsplit('/').next().unwrap_or(dir).to_owned(),
         None => root
             .canonicalize()
             .ok()
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "root".to_string()),
+            .unwrap_or_else(|| "root".to_owned()),
     }
 }
 
@@ -409,8 +409,7 @@ fn detect_adr_dir(tracked: &[PathBuf]) -> String {
     ADR_DIRS
         .iter()
         .find(|dir| paths.iter().any(|p| adr_number(dir, p).is_some()))
-        .map(|d| d.to_string())
-        .unwrap_or_else(|| ADR_DIRS[0].to_string())
+        .map_or_else(|| ADR_DIRS[0].to_owned(), ToString::to_string)
 }
 
 /// Stage the files `init` wrote (`git add`) so the next `stele build` — which scans
@@ -423,7 +422,7 @@ fn git_add(root: &Path, paths: &[String]) -> Option<String> {
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
     let why = match git::output(root, "add --", &paths) {
         Ok(output) if output.status.success() => return None,
-        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         Err(e) => format!("could not run git: {e}"),
     };
     Some(format!(

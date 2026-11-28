@@ -399,7 +399,7 @@ fn bad_command_lines_exit_2() {
 #[cfg(unix)]
 #[test]
 fn non_utf8_arguments_exit_2() {
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::ffi::OsStrExt as _;
     let fixture = built();
     let bad = std::ffi::OsStr::from_bytes(b"src/\xff.rs");
     for args in [&["invariants", "--touching"][..], &["node", "--json"]] {

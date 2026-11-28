@@ -123,7 +123,7 @@ pub fn extract_imports(
                 continue;
             };
             if from != to {
-                let (from, to) = (from.to_string(), to.to_string());
+                let (from, to) = (from.to_owned(), to.to_owned());
                 per_node.entry(from.clone()).or_default().insert(to.clone());
                 edges.entry((from, to)).or_default().insert(ImportRef {
                     file: reference.from,
@@ -203,7 +203,7 @@ fn collect_defmodules(root: Node, src: &[u8], sink: &mut impl FnMut(String)) {
                 };
                 let name = match scope.last() {
                     Some((_, outer)) => format!("{outer}.{name}"),
-                    None => name.to_string(),
+                    None => name.to_owned(),
                 };
                 sink(name.clone());
                 scope.push((depth, name));
@@ -219,7 +219,7 @@ fn collect_defmodules(root: Node, src: &[u8], sink: &mut impl FnMut(String)) {
 /// TS/JS extraction (§9): `import`/`export … from` sources and string-literal
 /// `require(…)`/dynamic `import(…)` calls and TS `import x = require(…)` are resolved
 /// either by relative path-probing (`./x`, `../x` against `.ts/.tsx/.js/.jsx/.cjs/.mjs/
-/// .mts/.cts` and `index.*`, a NodeNext `./y.js` also naming `y.ts`) or, for a bare
+/// .mts/.cts` and `index.*`, a `NodeNext` `./y.js` also naming `y.ts`) or, for a bare
 /// specifier, against the workspace package-name map built from tracked `package.json`
 /// `name` fields.
 struct TsJs;
@@ -271,7 +271,7 @@ fn workspace_packages(ctx: &Ctx) -> Result<Vec<Package>> {
         let Some(name) = parsed.name else {
             continue;
         };
-        let dir = parent_dir(file).to_string();
+        let dir = parent_dir(file).to_owned();
         let main = parsed.main.and_then(|m| probe_ts(ctx, &join(&dir, &m)));
         packages.push(Package { dir, main, name });
     }
@@ -339,7 +339,7 @@ fn string_text(string: Node, src: &[u8]) -> Option<String> {
         .children(&mut cursor)
         .find(|c| c.kind() == "string_fragment")
     {
-        Some(fragment) => fragment.utf8_text(src).ok().map(str::to_string),
+        Some(fragment) => fragment.utf8_text(src).ok().map(str::to_owned),
         None => Some(String::new()),
     }
 }
@@ -365,7 +365,7 @@ fn resolve_ts(ctx: &Ctx, from: &str, source: &str, packages: &[Package]) -> Opti
 }
 
 /// Path-probe a module target (an extensionless or exact path) against the tracked
-/// set: the exact path, then its TS source under NodeNext's output-extension mapping
+/// set: the exact path, then its TS source under `NodeNext`'s output-extension mapping
 /// (`y.js` → `y.ts`/`y.tsx`, `.jsx` → `.tsx`, `.mjs` → `.mts`, `.cjs` → `.cts`), then
 /// `target.<ext>`, then `target/index.<ext>` (§9).
 fn probe_ts(ctx: &Ctx, target: &str) -> Option<String> {
@@ -377,7 +377,7 @@ fn probe_ts(ctx: &Ctx, target: &str) -> Option<String> {
         (".mjs", &[".mts"]),
     ];
     if ctx.is_tracked(target) {
-        return Some(target.to_string());
+        return Some(target.to_owned());
     }
     for (js, sources) in NODE_NEXT {
         if let Some(stem) = target.strip_suffix(js)
@@ -447,7 +447,7 @@ impl Extractor for RustLang {
             {
                 crates
                     .entry(package.name.replace('-', "_"))
-                    .or_insert_with(|| parent_dir(file).to_string());
+                    .or_insert_with(|| parent_dir(file).to_owned());
             }
         }
 
@@ -502,7 +502,7 @@ fn use_heads(clause: Node, src: &[u8], emit: &mut dyn FnMut(String)) {
     }
     let head = clause.utf8_text(src).map_or("", first_path_segment);
     if !matches!(head, "crate" | "self" | "super" | "") {
-        emit(head.to_string());
+        emit(head.to_owned());
     }
 }
 
@@ -512,7 +512,7 @@ fn extern_crate_name(node: Node, src: &[u8]) -> Option<String> {
     node.children(&mut cursor)
         .find(|c| c.kind() == "identifier")
         .and_then(|c| c.utf8_text(src).ok())
-        .map(str::to_string)
+        .map(str::to_owned)
 }
 
 /// The leading path segment of a Rust use-path text (`crate::model::Node` →
@@ -576,14 +576,14 @@ fn collect_python_modules(root: Node, src: &[u8], out: &mut Vec<(String, usize)>
                     match child.kind() {
                         "dotted_name" => {
                             if let Ok(text) = child.utf8_text(src) {
-                                out.push((text.to_string(), child.start_position().row));
+                                out.push((text.to_owned(), child.start_position().row));
                             }
                         }
                         "aliased_import" => {
                             if let Some(name) = child.child_by_field_name("name")
                                 && let Ok(text) = name.utf8_text(src)
                             {
-                                out.push((text.to_string(), child.start_position().row));
+                                out.push((text.to_owned(), child.start_position().row));
                             }
                         }
                         _ => {}
@@ -595,7 +595,7 @@ fn collect_python_modules(root: Node, src: &[u8], out: &mut Vec<(String, usize)>
                     && module.kind() == "dotted_name"
                     && let Ok(text) = module.utf8_text(src)
                 {
-                    out.push((text.to_string(), module.start_position().row));
+                    out.push((text.to_owned(), module.start_position().row));
                 }
             }
             _ => {}
@@ -633,7 +633,7 @@ fn file_refs(
             .into_iter()
             .filter_map(|(key, row)| {
                 Some(FileRef {
-                    from: file.to_string(),
+                    from: (*file).clone(),
                     to: resolve(file, &key)?,
                     line: row + 1,
                     text: source_line(&src, row),
@@ -689,7 +689,7 @@ fn collect_module_refs(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
         if node.kind() == "alias"
             && let Ok(text) = node.utf8_text(src)
         {
-            out.push((text.to_string(), node.start_position().row));
+            out.push((text.to_owned(), node.start_position().row));
             return false;
         }
         true
@@ -699,7 +699,7 @@ fn collect_module_refs(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
 /// The trimmed source text of the line at 0-based `row` — a reference's own line
 /// (e.g. `alias AcmeWeb.Billing.Charge`), used verbatim in structural locations (§4.2).
 fn source_line(src: &str, row: usize) -> String {
-    src.lines().nth(row).unwrap_or("").trim().to_string()
+    src.lines().nth(row).unwrap_or("").trim().to_owned()
 }
 
 /// A repo-root-relative path as a POSIX string (forward slashes on every platform).
@@ -724,7 +724,7 @@ fn basename(path: &str) -> &str {
 
 /// A POSIX path's parent directory (`""` for a root-level path).
 fn parent_dir(path: &str) -> &str {
-    path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("")
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 /// Lexically join a relative path onto a base directory, collapsing `.`/`..`
@@ -769,25 +769,25 @@ mod tests {
         // Every directive form parses to the same dot+tuple shape, so all four expand.
         for directive in ["alias", "import", "require", "use"] {
             let refs = module_refs(&format!("{directive} A.B.{{C, D}}\n"));
-            assert!(refs.contains(&"A.B.C".to_string()), "{directive}: {refs:?}");
-            assert!(refs.contains(&"A.B.D".to_string()), "{directive}: {refs:?}");
+            assert!(refs.contains(&"A.B.C".to_owned()), "{directive}: {refs:?}");
+            assert!(refs.contains(&"A.B.D".to_owned()), "{directive}: {refs:?}");
             // The bare prefix and the tuple members are NOT references on their own —
             // collecting `A.B`/`C`/`D` standalone is exactly the F3 false-finding bug.
-            assert!(!refs.contains(&"A.B".to_string()), "{directive}: {refs:?}");
-            assert!(!refs.contains(&"C".to_string()), "{directive}: {refs:?}");
+            assert!(!refs.contains(&"A.B".to_owned()), "{directive}: {refs:?}");
+            assert!(!refs.contains(&"C".to_owned()), "{directive}: {refs:?}");
         }
     }
 
     #[test]
     fn elixir_single_alias_group_expands() {
-        assert_eq!(module_refs("alias A.{B}\n"), vec!["A.B".to_string()]);
+        assert_eq!(module_refs("alias A.{B}\n"), vec!["A.B".to_owned()]);
     }
 
     #[test]
     fn elixir_plain_and_qualified_refs_are_unchanged() {
         // A plain dotted alias is one node; a qualified call receiver is the left alias.
-        assert_eq!(module_refs("alias A.B.C\n"), vec!["A.B.C".to_string()]);
-        assert_eq!(module_refs("A.B.C.call()\n"), vec!["A.B.C".to_string()]);
+        assert_eq!(module_refs("alias A.B.C\n"), vec!["A.B.C".to_owned()]);
+        assert_eq!(module_refs("A.B.C.call()\n"), vec!["A.B.C".to_owned()]);
     }
 
     #[test]

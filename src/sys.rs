@@ -60,7 +60,7 @@ pub fn first_refusal(
         let parser = parser.as_mut_ptr();
         // It fails only on a null allocation, and unsafe-libyaml's allocator aborts instead.
         assert!(yaml_parser_initialize(parser).ok, "libyaml parser init");
-        yaml_parser_set_input_string(parser, body.as_ptr(), body.len() as _);
+        yaml_parser_set_input_string(parser, body.as_ptr(), body.len() as u64);
         while refusal.is_none() && yaml_parser_parse(parser, event.as_mut_ptr()).ok {
             let ev = &*event.as_ptr();
             let end = ev.type_ == YAML_STREAM_END_EVENT;

@@ -226,7 +226,7 @@ fn rust_records_workspace_member_use_ignores_std_and_intra_crate() {
 
     let imports = imports_of(&fixture);
     assert_eq!(imports["crates/web"], vec!["crates/shared"]);
-    assert!(imports["crates/shared"].is_empty());
+    assert_eq!(imports["crates/shared"], [] as [std::string::String; 0]);
 }
 
 // Rust: a brace-rooted `use {…}` list (bare, `::`-rooted or nested) names one head per
@@ -281,7 +281,7 @@ fn python_records_dotted_module_drops_same_node_ignores_stdlib() {
 
     let imports = imports_of(&fixture);
     assert_eq!(imports["web"], vec!["shared"]);
-    assert!(imports["shared"].is_empty());
+    assert_eq!(imports["shared"], [] as [std::string::String; 0]);
 }
 
 // ─── determinism ──────────────────────────────────────────────────────────────
@@ -312,6 +312,6 @@ fn acme_billing_imports_match_the_worked_example() {
     // The store node imports shared (subscription.ex aliases AcmeShared.Money).
     assert_eq!(imports["apps/web/lib/store"], vec!["packages/shared"]);
     // Leaf providers and the worker import nothing across a boundary.
-    assert!(imports["packages/shared"].is_empty());
-    assert!(imports["apps/worker"].is_empty());
+    assert_eq!(imports["packages/shared"], [] as [std::string::String; 0]);
+    assert_eq!(imports["apps/worker"], [] as [std::string::String; 0]);
 }

@@ -282,8 +282,8 @@ fn assertion_failure_is_exit_1_not_2() {
 // EAGAIN while its peer stays open (no SIGPIPE).
 #[test]
 fn stdout_failure_is_sigpipe_on_epipe_else_exit_3() {
-    use std::io::Write;
-    use std::os::unix::process::ExitStatusExt;
+    use std::io::Write as _;
+    use std::os::unix::process::ExitStatusExt as _;
     let fixture = Fixture::acme();
     assert_eq!(fixture.run(&["build"]).code, 0);
     let (reader, writer) = std::io::pipe().expect("pipe");

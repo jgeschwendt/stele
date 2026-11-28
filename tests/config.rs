@@ -27,7 +27,10 @@ fn absent_config_yields_all_defaults() {
     assert_eq!(config.freshness.churn_threshold, None);
     assert_eq!(config.freshness.enforced_leash, None);
     assert!(config.freshness.node.is_empty());
-    assert!(config.check.disable.is_empty());
+    assert_eq!(
+        config.check.disable,
+        [] as [stele::config::AssertionClass; 0]
+    );
 }
 
 // A present config with every knob set — including a per-node freshness override (its

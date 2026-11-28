@@ -13,7 +13,7 @@ use std::path::PathBuf;
 /// filtered tracked-file list (`tracked_files`, cli/graph.rs), so a `.steleignore`d subtree
 /// contributes no files, hence no directory here: an ignored dir is INVISIBLE, never an
 /// unmapped recall failure (§2.4). None of the three needs an explicit entry.
-pub(crate) const IGNORED_DIRS: [&str; 2] = [".git", ".stele"];
+pub const IGNORED_DIRS: [&str; 2] = [".git", ".stele"];
 
 /// The exhaustiveness class (§4.3): every non-ignored directory at depth ≤ D must map
 /// into some NON-ROOT node's territory. The system node `/` is a catch-all for
@@ -70,7 +70,7 @@ fn walk_dir(
     // Neither: an uncovered region. Report its root (the shallowest uncovered dir);
     // its whole subtree rolls into this one finding via the recursive file count.
     if forced || depth <= max_depth {
-        out.push(dir.to_string());
+        out.push(dir.to_owned());
     }
 }
 
@@ -110,7 +110,7 @@ fn covering_dirs(ctx: &Context) -> BTreeSet<String> {
         .iter()
         .filter_map(|adr| adr.path.rsplit_once('/'));
     node_dirs
-        .chain(adr_dirs.map(|(dir, _)| dir.to_string()))
+        .chain(adr_dirs.map(|(dir, _)| dir.to_owned()))
         .filter(|dir| !dir.is_empty())
         .collect()
 }
@@ -183,8 +183,7 @@ impl DirScan {
     fn children_of(&self, dir: &str) -> Vec<String> {
         self.children
             .get(dir)
-            .map(|set| set.iter().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|set| set.iter().cloned().collect())
     }
 
     fn count(&self, dir: &str) -> usize {

@@ -192,7 +192,7 @@ fn emit_check(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<Command
     if divergent.is_empty() {
         return Ok(CommandOutput::new(
             json!({ "checked": lock.nodes.len() }),
-            Some("stele emit --check: every generated region and index is up to date".to_string()),
+            Some("stele emit --check: every generated region and index is up to date".to_owned()),
         ));
     }
     Err(SteleError {

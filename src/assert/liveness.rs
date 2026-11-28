@@ -116,8 +116,8 @@ const CARGO_BUILTINS: [&str; 43] = [
 /// ubiquitous regular built-ins standardized in the Shell & Utilities volume — `colon`
 /// and `dot` appear as their command tokens `:` and `.`, `test` as both `test` and `[`.
 /// Arguments past the first token are not inspected, consistent with the rest of §4.6.
-/// Source: pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_14
-/// (special built-ins) + .../V3_chap04.html (alias, bg, cd, command, echo, false, fg,
+/// Source: `pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_14`
+/// (special built-ins) + .../`V3_chap04.html` (alias, bg, cd, command, echo, false, fg,
 /// getopts, hash, jobs, printf, pwd, read, test, true, type, ulimit, umask, unalias,
 /// wait). Alpha-sorted (ASCII).
 const SHELL_BUILTINS: [&str; 36] = [
@@ -396,7 +396,7 @@ fn on_path(path_env: Option<&std::ffi::OsStr>, name: &str) -> bool {
 /// unobservable, so any existing regular file counts (§4.6).
 fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path).is_ok_and(|meta| {
         #[cfg(unix)]
         let executable = meta.permissions().mode() & 0o111 != 0;
@@ -474,7 +474,7 @@ fn split_segments(command: &str) -> Vec<String> {
 fn flush_segment(cur: &mut String, segments: &mut Vec<String>) {
     let trimmed = cur.trim();
     if !trimmed.is_empty() {
-        segments.push(trimmed.to_string());
+        segments.push(trimmed.to_owned());
     }
     cur.clear();
 }
@@ -593,7 +593,7 @@ fn mix_alias_key(line: &str) -> Option<String> {
             && key
                 .chars()
                 .all(|c| c.is_alphanumeric() || c == '_' || c == '.'))
-        .then(|| key.to_string())
+        .then(|| key.to_owned())
     }
 }
 
@@ -647,6 +647,6 @@ fn parse_just_recipes(source: &str) -> BTreeSet<String> {
             name.chars()
                 .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
         })
-        .map(str::to_string)
+        .map(str::to_owned)
         .collect()
 }

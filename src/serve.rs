@@ -21,7 +21,7 @@ use crate::cli::{self, Mode, VerbRender, Workspace};
 use crate::config::AssertionClass;
 use crate::model::ExitCode;
 use serde_json::{Value, json};
-use std::io::{BufRead, Write};
+use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 
 /// Protocol versions this server will echo back verbatim when a client requests one of
@@ -47,6 +47,7 @@ type Outcome = Result<Value, (i64, String)>;
 
 /// `stele serve` (§5.2): the blocking MCP stdio loop. stdin EOF is graceful shutdown
 /// (§lifecycle); a stdio error exits internal.
+#[must_use]
 pub fn run(root: &Path, args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--json") {
         eprintln!(
@@ -304,7 +305,7 @@ fn argv_for_tool(
         }
     }
     let required = schema["required"].as_array().cloned().unwrap_or_default();
-    let mut argv = vec![name.to_string()];
+    let mut argv = vec![name.to_owned()];
     argv.extend(
         required
             .iter()

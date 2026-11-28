@@ -98,7 +98,7 @@ struct CommandOutput {
 impl CommandOutput {
     /// A data+summary success with no findings (the shape build/emit/node/clean-check
     /// return).
-    fn new(data: Value, summary: Option<String>) -> Self {
+    const fn new(data: Value, summary: Option<String>) -> Self {
         Self {
             data,
             summary,
@@ -182,8 +182,7 @@ fn git_stdout(cwd: &Path, flag: &str) -> String {
     git::output(cwd, "rev-parse", &[flag])
         .ok()
         .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(out.stdout.trim_ascii()).into_owned())
-        .unwrap_or_default()
+        .map_or_default(|out| String::from_utf8_lossy(out.stdout.trim_ascii()).into_owned())
 }
 
 /// `path`, typed relative to the cwd, as a top-level-relative path: joined onto the cwd's
@@ -211,6 +210,7 @@ fn rebase_on_cwd(prefix: &str, path: &str) -> String {
 /// top level the cwd verbatim, so every downstream join stays byte-identical. NEVER errors:
 /// a non-repo cwd falls through to the verbs' own exit-2 paths (`git ls-files` reports "not
 /// a git repository").
+#[must_use]
 pub fn resolve_workspace(cwd: &Path) -> Workspace {
     let work = work_tree_root(cwd);
     let (common, home, mode) = match graph_home(&work) {
@@ -290,7 +290,7 @@ pub fn run(args: &[String]) -> i32 {
         Ok(output) => {
             // Assertion findings (§4) make `check` exit 1 ("repo out of spec", §5.3);
             // an empty list keeps the 0-success path.
-            let exit = if output.findings.is_empty() { 0 } else { 1 };
+            let exit = i32::from(!output.findings.is_empty());
             if json {
                 let findings = output.findings.iter().map(Finding::to_json).collect();
                 print_envelope(command, exit == 0, exit, output.data, findings);
@@ -458,10 +458,11 @@ fn render_human(output: &CommandOutput) -> String {
 /// verbs, no duplicated rendering): [`render_human`] on success; an input/internal error
 /// becomes `text = <error message>` with the error's exit class. serve maps exit ≥ 2 to an
 /// `isError` tool result (§5.2).
+#[must_use]
 pub fn serve_render(ws: &Workspace, argv: &[&str]) -> VerbRender {
     match dispatch(ws, argv) {
         Ok(output) => VerbRender {
-            exit: if output.findings.is_empty() { 0 } else { 1 },
+            exit: i32::from(!output.findings.is_empty()),
             text: render_human(&output),
         },
         Err(error) => VerbRender {

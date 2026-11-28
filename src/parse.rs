@@ -11,6 +11,7 @@ use crate::model::{
     Claim, ClaimKind, Edges, Node, NodeKind, PURPOSE_MAX_CHARS, Result, SYSTEM_ID, SteleError,
     derive_slug, node_id,
 };
+use crate::sys::{Event, first_refusal};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -106,59 +107,6 @@ fn subset(rel_path: &Path, block: &SteleBlock) -> Result<()> {
         )),
         None => Ok(()),
     }
-}
-
-/// What [`subset`] reads of one libyaml event.
-enum Event<'a> {
-    Alias,
-    Close,
-    Open,
-    Scalar(&'a [u8]),
-}
-
-/// Feed `body`'s libyaml events to `visit` until it refuses one, returning that refusal with
-/// the event's 0-based body line; `None` once the stream ends or its syntax fails. libyaml is
-/// the parser serde_yaml_ng runs on, so both read the same events.
-fn first_refusal(
-    body: &str,
-    mut visit: impl FnMut(Event) -> Option<String>,
-) -> Option<(usize, String)> {
-    use std::mem::MaybeUninit;
-    use unsafe_libyaml::*;
-    let mut parser = MaybeUninit::<yaml_parser_t>::uninit();
-    let mut event = MaybeUninit::<yaml_event_t>::uninit();
-    let mut refusal = None;
-    // SAFETY: the parser is initialized before use and deleted once; `body` outlives it; an
-    // event is read only after a successful parse filled it, and deleted before the next.
-    unsafe {
-        let parser = parser.as_mut_ptr();
-        // It fails only on a null allocation, and unsafe-libyaml's allocator aborts instead.
-        assert!(yaml_parser_initialize(parser).ok);
-        yaml_parser_set_input_string(parser, body.as_ptr(), body.len() as _);
-        while refusal.is_none() && yaml_parser_parse(parser, event.as_mut_ptr()).ok {
-            let ev = &*event.as_ptr();
-            let end = ev.type_ == YAML_STREAM_END_EVENT;
-            let seen = match ev.type_ {
-                YAML_ALIAS_EVENT => Some(Event::Alias),
-                YAML_MAPPING_START_EVENT | YAML_SEQUENCE_START_EVENT => Some(Event::Open),
-                YAML_MAPPING_END_EVENT | YAML_SEQUENCE_END_EVENT => Some(Event::Close),
-                YAML_SCALAR_EVENT => Some(Event::Scalar(std::slice::from_raw_parts(
-                    ev.data.scalar.value,
-                    ev.data.scalar.length as usize,
-                ))),
-                _ => None,
-            };
-            refusal = seen
-                .and_then(&mut visit)
-                .map(|why| (ev.start_mark.line as usize, why));
-            yaml_event_delete(event.as_mut_ptr());
-            if end {
-                break;
-            }
-        }
-        yaml_parser_delete(parser);
-    }
-    refusal
 }
 
 // ─── strict deserialization layer (§2.2, §5.3) ──────────────────────────────

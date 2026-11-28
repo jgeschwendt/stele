@@ -36,12 +36,13 @@ fn spawn_on<'s, R: Send + 's>(
     // A refused spawn drops its closure, so the job is shared to survive it.
     let job = Arc::new(Mutex::new(Some(f)));
     let theirs = Arc::clone(&job);
-    match builder.spawn_scoped(scope, move || theirs.lock().unwrap().take().unwrap()()) {
-        Ok(thread) => Box::new(move || thread.join().unwrap()),
-        Err(_) => {
-            let done = job.lock().unwrap().take().unwrap()();
-            Box::new(move || done)
-        }
+    if let Ok(thread) =
+        builder.spawn_scoped(scope, move || theirs.lock().unwrap().take().unwrap()())
+    {
+        Box::new(move || thread.join().unwrap())
+    } else {
+        let done = job.lock().unwrap().take().unwrap()();
+        Box::new(move || done)
     }
 }
 
@@ -53,7 +54,7 @@ mod tests {
     /// calling thread, never panicking the command.
     #[test]
     fn refused_thread_runs_inline() {
-        let refused = std::thread::Builder::new().stack_size(usize::MAX);
+        let refused = Builder::new().stack_size(usize::MAX);
         let ran =
             std::thread::scope(|scope| spawn_on(refused, scope, || std::thread::current().id())());
         assert_eq!(ran, std::thread::current().id());

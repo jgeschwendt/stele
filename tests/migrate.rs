@@ -504,7 +504,7 @@ fn the_json_envelope_carries_the_touched_files() {
         .as_array()
         .expect("rewrote array")
         .iter()
-        .map(|v| v.as_str().expect("path").to_string())
+        .map(|v| v.as_str().expect("path").to_owned())
         .collect();
     assert_eq!(listed, REVERSED_FILES);
 }

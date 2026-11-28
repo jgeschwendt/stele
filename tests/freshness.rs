@@ -247,7 +247,7 @@ fn blame_reports_up_to_date_on_clean_tree() {
     // the working-tree edit an empty `..HEAD` range would suggest.
     let lock = fixture.read(".stele/graph.lock");
     let mut shas = lock.split("\"sha\": \"");
-    let head = shas.next().unwrap().to_string();
+    let head = shas.next().unwrap().to_owned();
     fixture.write(
         ".stele/graph.lock",
         &shas.fold(head, |out, rest| out + "\"sha\": \"" + &rest[40..]),

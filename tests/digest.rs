@@ -263,7 +263,7 @@ fn landmark_over_a_non_definition_never_reaches_a_later_definition() {
     ] {
         let digest = |src: &str| digest_inline(name, src, "※ note", &format!("{name}:1"));
         assert_ne!(digest(src), digest(&src.replace(from, to)), "{src}");
-        let sibling = src.replace("1", "2");
+        let sibling = src.replace('1', "2");
         assert_eq!(digest(src) == digest(&sibling), from == "{}", "{src}");
     }
 }

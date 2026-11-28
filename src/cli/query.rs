@@ -153,7 +153,7 @@ pub(super) fn nodes(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
 /// node by final path segment. Ambiguous or unknown queries are exit-2 errors, the
 /// unknown case listing near-miss candidates.
 fn resolve_node_id(lock: &Lock, query: &str) -> Result<String> {
-    let canonical = normalize_id(query).unwrap_or_else(|_| query.to_string());
+    let canonical = normalize_id(query).unwrap_or_else(|_| query.to_owned());
     // Lock ids are normalized (§3.2 strict parse) and normalization is idempotent, so a raw
     // query that is itself a lock id always normalizes to that id.
     if lock.nodes.contains_key(&canonical) {
@@ -223,7 +223,7 @@ fn flag_value<'a>(args: &'a [&str], name: &str) -> Result<Option<&'a str>> {
 /// folded top-level-relative (`run` rebased it on the cwd). One escaping the tree is exit 2.
 fn repo_relative(work: &Path, path: &str) -> Result<String> {
     let relative = if Path::new(path).is_relative() {
-        (!Path::new(path).starts_with("..")).then(|| path.to_string())
+        (!Path::new(path).starts_with("..")).then(|| path.to_owned())
     } else {
         let (folded, root) = (
             Path::new("/").join(rebase_on_cwd("", path)),
@@ -267,7 +267,7 @@ fn neighbours(node: &LockNode) -> Vec<String> {
 /// BFS out to `depth` hops from `start`, returning `(hop-distance, node)` for each
 /// node reachable through the neighbour relation, nearest first, each node once.
 fn collect_hops<'a>(lock: &'a Lock, start: &str, depth: u32) -> Vec<(u32, &'a LockNode)> {
-    let mut seen: BTreeSet<String> = BTreeSet::from([start.to_string()]);
+    let mut seen: BTreeSet<String> = BTreeSet::from([start.to_owned()]);
     let mut frontier = vec![&lock.nodes[start]];
     let mut hops = Vec::new();
     for d in 1..=depth {
@@ -346,7 +346,7 @@ fn collect_claims(lock: &Lock, kind: &str, scope: Option<&[String]>) -> Vec<Clai
 /// id) is the deepest to enclose `path`, plus every node enclosing that one (the repo
 /// root included). Empty when no node owns the path.
 fn owning_chain(lock: &Lock, path: &str) -> Vec<String> {
-    let path = normalize_id(path).unwrap_or_else(|_| path.to_string());
+    let path = normalize_id(path).unwrap_or_else(|_| path.to_owned());
     let path = if path == SYSTEM_ID { "" } else { &path };
     let Some(owner) = lock
         .nodes
@@ -497,8 +497,7 @@ fn render_claim_group(out: &mut String, node: &LockNode, kind: &str, heading: &s
         let resolved = claim
             .resolved
             .as_deref()
-            .map(|r| format!(" → {r}"))
-            .unwrap_or_default();
+            .map_or_default(|r| format!(" → {r}"));
         out.push_str(&format!(
             "  - [{}] {} ({}{})\n",
             claim.id,
@@ -549,7 +548,7 @@ fn claims_json(node: &LockNode, kind: &str) -> Vec<Value> {
 /// Join a string list with `, `, or `(none)` when empty.
 fn join_or_none(values: &[String]) -> String {
     if values.is_empty() {
-        "(none)".to_string()
+        "(none)".to_owned()
     } else {
         values.join(", ")
     }

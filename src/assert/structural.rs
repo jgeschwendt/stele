@@ -26,7 +26,7 @@ enum Direction {
 }
 
 impl Direction {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Vestigial => "vestigial",
             Self::Violation => "violation",
@@ -108,7 +108,7 @@ fn forward_violation(ctx: &Context, node: &Node, target: &str) -> StructuralViol
     for occ in ctx
         .graph
         .import_edges
-        .get(&(node.id.clone(), target.to_string()))
+        .get(&(node.id.clone(), target.to_owned()))
         .into_iter()
         .flatten()
     {
@@ -156,8 +156,8 @@ fn vestigial_violation(node: &Node, target: &str) -> StructuralViolation {
 fn freeze_key(node: &Node, direction: Direction, target: &str) -> FreezeKey {
     FreezeKey {
         node: node.id.clone(),
-        direction: direction.as_str().to_string(),
-        target: target.to_string(),
+        direction: direction.as_str().to_owned(),
+        target: target.to_owned(),
     }
 }
 

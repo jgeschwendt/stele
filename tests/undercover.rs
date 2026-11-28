@@ -51,7 +51,7 @@ fn git_stdout(fixture: &Fixture, args: &[&str]) -> String {
         "git {args:?} failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 /// A bare repo with two committed app directories (no AGENTS.md, no `.stele/`), the clean
@@ -176,7 +176,7 @@ fn init_undercover_on_shared_graph_exits_2() {
 #[cfg(unix)]
 #[test]
 fn init_undercover_installs_exclude_block_before_artifacts() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let fixture = committed_two_dir_repo();
     let info = fixture.path(".git/info");
@@ -708,7 +708,7 @@ fn shim_relative_import_from_linked_worktree() {
 /// The overlay root system node for a grove fixture: a claim anchored at the seed's
 /// `※ app-core` landmark (§4.5, for the per-worktree freshness split) plus an empty router
 /// region for `emit`. Written into the shared overlay at the graph home.
-const GROVE_OVERLAY_ROOT: &str = r#"# root
+const GROVE_OVERLAY_ROOT: &str = "# root
 
 ```stele
 kind: system
@@ -720,7 +720,7 @@ invariants:
 
 <!-- @stele -->
 <!-- @end -->
-"#;
+";
 
 /// A grove fixture with the overlay authored and the shared private graph compiled from the
 /// `.trunk` worktree: `init --undercover` → author overlay root → `build`. The watermark is

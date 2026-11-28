@@ -246,11 +246,11 @@ impl Staling {
             String::new()
         };
         match self {
-            Staling::Commit(c) => format!("staling commit: {} {:?}{hint}", c.short, c.subject),
-            Staling::HistoryUnavailable => {
+            Self::Commit(c) => format!("staling commit: {} {:?}{hint}", c.short, c.subject),
+            Self::HistoryUnavailable => {
                 format!("staling commit: history unavailable (shallow clone?){hint}")
             }
-            Staling::Uncommitted => {
+            Self::Uncommitted => {
                 format!("staling commit: (uncommitted working-tree change){hint}")
             }
         }
@@ -260,9 +260,9 @@ impl Staling {
     /// edit, or a `{status}` marker when history is unavailable.
     fn to_json(&self) -> Value {
         match self {
-            Staling::Commit(c) => json!({ "sha": c.short, "subject": c.subject }),
-            Staling::HistoryUnavailable => json!({ "status": "history-unavailable" }),
-            Staling::Uncommitted => Value::Null,
+            Self::Commit(c) => json!({ "sha": c.short, "subject": c.subject }),
+            Self::HistoryUnavailable => json!({ "status": "history-unavailable" }),
+            Self::Uncommitted => Value::Null,
         }
     }
 }
@@ -338,7 +338,7 @@ fn commits_touching(root: &Path, file: &str, verified_sha: &str) -> Result<Optio
     Ok(output
         .status
         .success()
-        .then(|| stdout.split_whitespace().map(str::to_string).collect()))
+        .then(|| stdout.split_whitespace().map(str::to_owned).collect()))
 }
 
 /// The count of commits touching `file` since `verified_sha` (§4.5 churn fallback),
@@ -362,8 +362,8 @@ fn git_show(root: &Path, sha: &str, file: &str) -> Result<Option<Vec<u8>>> {
 fn commit_meta(root: &Path, sha: &str) -> Result<StalingCommit> {
     let output = git(root, "show -s", &["--format=%s", sha])?;
     Ok(StalingCommit {
-        short: short_sha(sha).to_string(),
-        subject: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        short: short_sha(sha).to_owned(),
+        subject: String::from_utf8_lossy(&output.stdout).trim().to_owned(),
     })
 }
 
@@ -388,7 +388,7 @@ pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
             )));
         }
     };
-    let node_id = claim_ref.node_id.to_string();
+    let node_id = claim_ref.node_id.to_owned();
     let claim = claim_ref.claim;
     let addr = claim_address(ctx.graph, &node_id, &claim.slug);
 
@@ -408,89 +408,86 @@ pub fn blame(ctx: &Context, address: &str) -> Result<(String, Value)> {
     };
     let file = resolved_file(resolved);
 
-    match &verified.digest {
-        Some(old_digest) => {
-            let current = anchors::region_digest_for_claim(ctx.root, &claim.anchor, resolved)?;
-            match current {
-                Some(region) if &region.digest != old_digest => {
-                    let staling =
-                        staling_commit(ctx.root, file, &claim.anchor, &verified.sha, old_digest)?;
-                    let staling_line = staling.line(&addr, false);
-                    let summary = format!(
-                        "{addr}: STALE — region {} digest drifted\n  verified at {} (digest {}) → now {}\n  {}",
-                        region.name,
-                        short_sha(&verified.sha),
-                        short_digest(old_digest),
-                        short_digest(&region.digest),
-                        staling_line,
-                    );
-                    let data = json!({
-                        "claim": addr,
-                        "node": node_id,
-                        "status": "stale",
-                        "region": region.name,
-                        "verified_sha": verified.sha,
-                        "old_digest": old_digest,
-                        "new_digest": region.digest,
-                        "staling_commit": staling.to_json(),
-                    });
-                    Ok((summary, data))
-                }
-                region => {
-                    let name = region.map(|r| r.name);
-                    let summary = format!(
-                        "{addr}: up to date — verified at {} (digest {}){}",
-                        short_sha(&verified.sha),
-                        short_digest(old_digest),
-                        name.as_ref()
-                            .map_or(String::new(), |n| format!(", region {n} unchanged")),
-                    );
-                    Ok((
-                        summary,
-                        json!({
-                            "claim": addr,
-                            "node": node_id,
-                            "status": "fresh",
-                            "region": name,
-                            "verified_sha": verified.sha,
-                        }),
-                    ))
-                }
+    if let Some(old_digest) = &verified.digest {
+        let current = anchors::region_digest_for_claim(ctx.root, &claim.anchor, resolved)?;
+        match current {
+            Some(region) if &region.digest != old_digest => {
+                let staling =
+                    staling_commit(ctx.root, file, &claim.anchor, &verified.sha, old_digest)?;
+                let staling_line = staling.line(&addr, false);
+                let summary = format!(
+                    "{addr}: STALE — region {} digest drifted\n  verified at {} (digest {}) → now {}\n  {}",
+                    region.name,
+                    short_sha(&verified.sha),
+                    short_digest(old_digest),
+                    short_digest(&region.digest),
+                    staling_line,
+                );
+                let data = json!({
+                    "claim": addr,
+                    "node": node_id,
+                    "status": "stale",
+                    "region": region.name,
+                    "verified_sha": verified.sha,
+                    "old_digest": old_digest,
+                    "new_digest": region.digest,
+                    "staling_commit": staling.to_json(),
+                });
+                Ok((summary, data))
             }
-        }
-        None => {
-            // A watermark absent from history (shallow clone) cannot anchor a churn count
-            // — `git rev-list` would silently return 0 and read as "fresh" (F11). Report
-            // the honest failure instead.
-            if !sha_reachable(ctx.root, &verified.sha)? {
-                return Ok((
-                    format!(
-                        "{addr}: parser-less anchor — history unavailable (shallow clone?); cannot count churn for {file} since {}",
-                        short_sha(&verified.sha),
-                    ),
+            region => {
+                let name = region.map(|r| r.name);
+                let summary = format!(
+                    "{addr}: up to date — verified at {} (digest {}){}",
+                    short_sha(&verified.sha),
+                    short_digest(old_digest),
+                    name.as_ref()
+                        .map_or(String::new(), |n| format!(", region {n} unchanged")),
+                );
+                Ok((
+                    summary,
                     json!({
                         "claim": addr,
                         "node": node_id,
-                        "status": "history-unavailable",
+                        "status": "fresh",
+                        "region": name,
                         "verified_sha": verified.sha,
                     }),
-                ));
+                ))
             }
-            let count = churn_count(ctx.root, file, &verified.sha)?;
-            Ok((
+        }
+    } else {
+        // A watermark absent from history (shallow clone) cannot anchor a churn count
+        // — `git rev-list` would silently return 0 and read as "fresh" (F11). Report
+        // the honest failure instead.
+        if !sha_reachable(ctx.root, &verified.sha)? {
+            return Ok((
                 format!(
-                    "{addr}: parser-less anchor — {file} touched by {count} commit(s) since {} (file-granularity)",
+                    "{addr}: parser-less anchor — history unavailable (shallow clone?); cannot count churn for {file} since {}",
                     short_sha(&verified.sha),
                 ),
                 json!({
                     "claim": addr,
                     "node": node_id,
-                    "status": "churn",
+                    "status": "history-unavailable",
                     "verified_sha": verified.sha,
-                    "count": count,
                 }),
-            ))
+            ));
         }
+        let count = churn_count(ctx.root, file, &verified.sha)?;
+        Ok((
+            format!(
+                "{addr}: parser-less anchor — {file} touched by {count} commit(s) since {} (file-granularity)",
+                short_sha(&verified.sha),
+            ),
+            json!({
+                "claim": addr,
+                "node": node_id,
+                "status": "churn",
+                "verified_sha": verified.sha,
+                "count": count,
+            }),
+        ))
     }
 }
 
@@ -569,7 +566,7 @@ mod tests {
         let graph = Graph::default();
         let node = Node {
             kind: NodeKind::System,
-            id: "/".to_string(),
+            id: "/".to_owned(),
             purpose: None,
             commands: std::collections::BTreeMap::new(),
             invariants: Vec::new(),
@@ -582,14 +579,14 @@ mod tests {
         };
         let claim = Claim::authored(
             crate::model::ClaimKind::Invariant,
-            "the documented rule holds".to_string(),
-            "※ doc-rule".to_string(),
+            "the documented rule holds".to_owned(),
+            "※ doc-rule".to_owned(),
             None,
-            "doc-rule".to_string(),
+            "doc-rule".to_owned(),
         );
         let verified = LockVerified {
             digest: None,
-            sha: "0123456789abcdef0123456789abcdef01234567".to_string(),
+            sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
         let finding = history_unavailable_finding(&graph, &node, &claim, &verified, "notes.txt");
         assert!(

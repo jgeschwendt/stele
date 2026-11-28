@@ -24,7 +24,7 @@ const DEFAULT_EXCLUDE: &[&str] = &["node_modules", "_build", "deps", "target"];
 
 /// The parsed `.stele/config.toml` (SPEC §3.4). Missing tables fall back to
 /// [`Config::default`]; unknown top-level keys are rejected (exit 2).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub budget: Budget,
@@ -34,7 +34,7 @@ pub struct Config {
 }
 
 /// `[budget]` — the §4.4 caps (SPEC §3.4).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Budget {
     /// Token cap on the rendered root context (default 2000).
@@ -53,7 +53,7 @@ impl Default for Budget {
 }
 
 /// `[check]` — the independently-toggleable assertion knob (SPEC §3.4).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Check {
     /// Assertion classes to skip; `--only <class>` remains the run-exactly-one flag.
@@ -61,7 +61,7 @@ pub struct Check {
 }
 
 /// `[exhaustiveness]` — the §4.3 walk controls (SPEC §3.4).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Exhaustiveness {
     /// How deep undocumented-subtree detection descends (default 1).
@@ -74,14 +74,14 @@ impl Default for Exhaustiveness {
     fn default() -> Self {
         Self {
             depth: DEFAULT_EXHAUSTIVENESS_DEPTH,
-            exclude: DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect(),
+            exclude: DEFAULT_EXCLUDE.iter().map(ToString::to_string).collect(),
         }
     }
 }
 
 /// `[freshness]` — the §4.5 leash (SPEC §3.4). Both thresholds are `None` when
 /// unset; per-node entries under `[freshness.node."<id>"]` override the global pair.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Freshness {
     pub churn_threshold: Option<u32>,
@@ -94,7 +94,7 @@ pub struct Freshness {
 }
 
 /// A `[freshness.node."<id>"]` override (SPEC §3.4).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeFreshness {
     pub churn_threshold: Option<u32>,

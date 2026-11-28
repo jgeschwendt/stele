@@ -234,7 +234,7 @@ fn probe7_run_commands_json_keeps_stdout_a_single_object() {
 // not PATH); a genuinely-missing first token still fires on its own merits.
 #[test]
 fn probe8_shell_builtins_resolve_before_path() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
     let fixture = Fixture::acme();
     // A repo-relative executable for the second `cd … && ./run.sh` segment to resolve.
     fixture.write("run.sh", "#!/bin/sh\nexit 0\n");

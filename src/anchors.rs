@@ -22,7 +22,7 @@ use crate::model::{
     AnchorData, ClaimAnchor, LANDMARK_ANCHOR_PREFIX, Occurrence, Result, SteleError,
     is_claim_address, is_valid_slug, normalize_id, read_source, read_text,
 };
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use tree_sitter::{Language, Node, Parser};
 
@@ -264,17 +264,14 @@ fn scan_markdown_line(
     let mut rest = line;
     loop {
         if in_comment {
-            match rest.find(HTML_COMMENT_CLOSE) {
-                Some(close) => {
-                    scan_text(&rest[..close], row, file, data);
-                    rest = &rest[close + HTML_COMMENT_CLOSE.len()..];
-                    in_comment = false;
-                }
-                None => {
-                    // Rest of the line is inside the comment; scan it and carry state on.
-                    scan_text(rest, row, file, data);
-                    return true;
-                }
+            if let Some(close) = rest.find(HTML_COMMENT_CLOSE) {
+                scan_text(&rest[..close], row, file, data);
+                rest = &rest[close + HTML_COMMENT_CLOSE.len()..];
+                in_comment = false;
+            } else {
+                // Rest of the line is inside the comment; scan it and carry state on.
+                scan_text(rest, row, file, data);
+                return true;
             }
         } else {
             // A backtick after an odd run of backslashes is escaped: literal, never a span.
@@ -294,7 +291,7 @@ fn scan_markdown_line(
     }
 }
 
-/// The text after the inline code span `s` opens (CommonMark: a backtick run closed by
+/// The text after the inline code span `s` opens (`CommonMark`: a backtick run closed by
 /// the next run of the same length); an unclosed run is literal and only it is skipped.
 fn after_code_span(s: &str) -> &str {
     let ticks = |s: &str| s.len() - s.trim_start_matches('`').len();
@@ -333,7 +330,7 @@ fn scan_text(text: &str, base_row: usize, file: &str, data: &mut AnchorData) {
                 continue; // prose, not a declaration (§2.5)
             }
             data.landmarks.entry(slug).or_default().push(Occurrence {
-                file: file.to_string(),
+                file: file.to_owned(),
                 line: line_no,
             });
         }
@@ -343,7 +340,7 @@ fn scan_text(text: &str, base_row: usize, file: &str, data: &mut AnchorData) {
             }
             data.claims.push(ClaimAnchor {
                 addr,
-                file: file.to_string(),
+                file: file.to_owned(),
                 line: line_no,
             });
         }
@@ -705,10 +702,10 @@ fn region_name(node: Node, src: &[u8], lang: Lang, file: &str) -> String {
             _ => node
                 .child_by_field_name(NAME_FIELD)
                 .and_then(|n| n.utf8_text(src).ok())
-                .map(str::to_string),
+                .map(str::to_owned),
         })
         .flatten()
-        .unwrap_or_else(|| file.rsplit('/').next().unwrap_or(file).to_string())
+        .unwrap_or_else(|| file.rsplit('/').next().unwrap_or(file).to_owned())
 }
 
 /// The `name/arity` of an Elixir function def, or the alias of a `defmodule` (§4.5).
@@ -722,7 +719,7 @@ fn elixir_def_name(call: Node, src: &[u8]) -> Option<String> {
         .find(|c| c.kind() == "arguments")?;
     let head = args.named_child(0)?;
     if keyword == "defmodule" {
-        return head.utf8_text(src).ok().map(str::to_string);
+        return head.utf8_text(src).ok().map(str::to_owned);
     }
     if head.kind() == "call" {
         let name = head.child(0)?.utf8_text(src).ok()?;
@@ -916,7 +913,7 @@ fn posix(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::Write as _;
 
     /// Scan a single in-memory file of the given name, returning the anchor index.
     fn scan_one(name: &str, contents: &str) -> Result<AnchorData> {
@@ -1081,18 +1078,18 @@ mod tests {
     fn winner_is_the_lexicographically_smallest_file_line() {
         let mut data = AnchorData::default();
         data.landmarks.insert(
-            "dup".to_string(),
+            "dup".to_owned(),
             vec![
                 Occurrence {
-                    file: "b.rs".to_string(),
+                    file: "b.rs".to_owned(),
                     line: 1,
                 },
                 Occurrence {
-                    file: "a.rs".to_string(),
+                    file: "a.rs".to_owned(),
                     line: 9,
                 },
                 Occurrence {
-                    file: "a.rs".to_string(),
+                    file: "a.rs".to_owned(),
                     line: 4,
                 },
             ],

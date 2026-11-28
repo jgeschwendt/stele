@@ -64,7 +64,7 @@ pub(super) fn migrate(ws: &Workspace, _: &[&str]) -> Result<CommandOutput> {
         .map(|(_, display, _)| display)
         .collect();
     let summary = if files.is_empty() {
-        "stele migrate: nothing to rewrite — already the glyph notation (0 file(s))".to_string()
+        "stele migrate: nothing to rewrite — already the glyph notation (0 file(s))".to_owned()
     } else {
         let mut summary = format!("stele migrate: rewrote {} file(s)", files.len());
         for display in &files {

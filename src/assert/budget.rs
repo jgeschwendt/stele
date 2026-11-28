@@ -169,7 +169,7 @@ fn segments(content: &str) -> Vec<(String, String)> {
         if let Some(end) = stele_block_end(&lines, i) {
             flush_prose(&mut prose, &mut segs);
             segs.push((
-                "authored stele block".to_string(),
+                "authored stele block".to_owned(),
                 join_lines(&lines[i..=end]),
             ));
             i = end + 1;
@@ -199,7 +199,7 @@ fn flush_prose(prose: &mut String, segs: &mut Vec<(String, String)>) {
     }
     let descriptor = match first_heading(prose) {
         Some(heading) => format!("unmanaged prose block \"{heading}\""),
-        None => "unmanaged prose block (untitled)".to_string(),
+        None => "unmanaged prose block (untitled)".to_owned(),
     };
     segs.push((descriptor, std::mem::take(prose)));
 }
@@ -225,7 +225,7 @@ fn generated_region(lines: &[&str], i: usize) -> Option<(String, usize)> {
         .next()
         .unwrap_or(REGION_DEFAULT_NAME);
     let end = (i..lines.len()).find(|&j| lines[j].contains(REGION_END_MARKER));
-    Some((name.to_string(), end.unwrap_or(lines.len() - 1)))
+    Some((name.to_owned(), end.unwrap_or(lines.len() - 1)))
 }
 
 /// The first ATX heading line in `text` (leading `#`), trimmed, for a §4.4 free-prose
@@ -234,7 +234,7 @@ fn first_heading(text: &str) -> Option<String> {
     text.lines()
         .map(str::trim_start)
         .find(|line| line.starts_with('#'))
-        .map(|line| line.trim().to_string())
+        .map(|line| line.trim().to_owned())
 }
 
 /// Rejoin scanned lines into a segment body (one `\n` per line); exact bytes are

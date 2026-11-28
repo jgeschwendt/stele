@@ -336,7 +336,7 @@ fn emit_rejects_a_lock_node_id_that_escapes_the_repo() {
 #[cfg(unix)]
 #[test]
 fn emit_replaces_a_node_file_atomically() {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::MetadataExt as _;
     let fixture = built();
     fixture.replace("AGENTS.md", "## Hazards (2 active)", "## Hazards (WRONG)");
     let ino = || std::fs::metadata(fixture.path("AGENTS.md")).unwrap().ino();

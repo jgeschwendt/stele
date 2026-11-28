@@ -138,7 +138,10 @@ fn acme_lock_derives_the_containment_tree() {
         lock.nodes["apps/web"].contains,
         vec!["apps/web/lib/billing", "apps/web/lib/store"],
     );
-    assert!(lock.nodes["apps/web/lib/billing"].contains.is_empty());
+    assert_eq!(
+        lock.nodes["apps/web/lib/billing"].contains,
+        [] as [std::string::String; 0]
+    );
 }
 
 // A one-char id ties the system id `/` on length; the real ancestor still wins, so
@@ -205,8 +208,7 @@ fn assert_in_order(haystack: &str, needles: &[&str]) {
     for needle in needles {
         let at = haystack[cursor..]
             .find(needle)
-            .map(|offset| cursor + offset)
-            .unwrap_or_else(|| panic!("missing {needle}"));
+            .map_or_else(|| panic!("missing {needle}"), |offset| cursor + offset);
         cursor = at + needle.len();
     }
 }
@@ -222,28 +224,26 @@ fn adversarial_graph() -> Graph {
 fn root_node() -> Node {
     let mut commands = BTreeMap::new();
     commands.insert(
-        "test".to_string(),
-        "echo \"line1\nline2\"\ttrailing".to_string(),
+        "test".to_owned(),
+        "echo \"line1\nline2\"\ttrailing".to_owned(),
     );
     Node {
         kind: NodeKind::System,
-        id: "/".to_string(),
+        id: "/".to_owned(),
         // Quote, backslash, every named escape, a C0 control, and non-ASCII in one string.
-        purpose: Some(
-            "quote \" back \\ \u{08}\u{0c}\n\r\t ctrl \u{01} unicode é 世 🚀".to_string(),
-        ),
+        purpose: Some("quote \" back \\ \u{08}\u{0c}\n\r\t ctrl \u{01} unicode é 世 🚀".to_owned()),
         commands,
         invariants: vec![Claim::authored(
             ClaimKind::Invariant,
-            "money is integer cents — never a float".to_string(),
-            "※ money-type".to_string(),
-            Some("packages/shared/test/money.test.ts".to_string()),
-            "money-type".to_string(),
+            "money is integer cents — never a float".to_owned(),
+            "※ money-type".to_owned(),
+            Some("packages/shared/test/money.test.ts".to_owned()),
+            "money-type".to_owned(),
         )],
         hazards: Vec::new(),
         edges: Edges {
             depends: Vec::new(),
-            decided_by: vec!["§ 0007".to_string()],
+            decided_by: vec!["§ 0007".to_owned()],
             allow: Vec::new(),
         },
         budget: Some(u64::MAX),
@@ -256,29 +256,29 @@ fn root_node() -> Node {
 fn child_node() -> Node {
     let mut claim = Claim::authored(
         ClaimKind::Hazard,
-        "webhook handler must not write inside the verification transaction".to_string(),
-        "※ webhook-verify".to_string(),
+        "webhook handler must not write inside the verification transaction".to_owned(),
+        "※ webhook-verify".to_owned(),
         None,
-        "webhook-verify".to_string(),
+        "webhook-verify".to_owned(),
     );
     // A stamped watermark round-trips through the present-`verified` path.
     claim.verified = Some(Verified {
-        sha: "e3f19ac".to_string(),
-        digest: Some("a17d".to_string()),
+        sha: "e3f19ac".to_owned(),
+        digest: Some("a17d".to_owned()),
     });
     Node {
         kind: NodeKind::Component,
-        id: "apps/web".to_string(),
+        id: "apps/web".to_owned(),
         purpose: None,
         commands: BTreeMap::new(),
         invariants: Vec::new(),
         hazards: vec![claim],
         edges: Edges {
-            depends: vec!["packages/shared".to_string()],
+            depends: vec!["packages/shared".to_owned()],
             decided_by: Vec::new(),
             allow: vec![Allow {
-                edge: "packages/shared".to_string(),
-                reason: "dynamic dispatch the extractor cannot see".to_string(),
+                edge: "packages/shared".to_owned(),
+                reason: "dynamic dispatch the extractor cannot see".to_owned(),
             }],
         },
         budget: None,

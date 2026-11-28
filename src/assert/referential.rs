@@ -31,7 +31,7 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
     for node in &graph.nodes {
         for claim in node.invariants.iter().chain(node.hazards.iter()) {
             if let Some(slug) = claim.anchor.strip_prefix(LANDMARK_ANCHOR_PREFIX) {
-                slugs.insert(slug.to_string());
+                slugs.insert(slug.to_owned());
             }
 
             // (a) the anchor resolves (unresolved = 0, ambiguous = >1; §2.4).
@@ -116,8 +116,7 @@ pub(super) fn referential(ctx: &Context) -> Result<Vec<Finding>> {
             .anchors
             .landmarks
             .get(slug)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .map_or_default(Vec::as_slice);
         if occurrences.len() > 1 {
             let mut finding = Finding::error(
                 AssertionClass::Referential,

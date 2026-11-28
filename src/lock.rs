@@ -101,6 +101,7 @@ pub struct LockNode {
 
 impl LockNode {
     /// The declaring directory (§4.2): `source`'s parent, `""` for the repo root.
+    #[must_use]
     pub fn dir(&self) -> &str {
         self.source.rsplit_once('/').map_or("", |(dir, _)| dir)
     }
@@ -170,6 +171,7 @@ impl Lock {
     /// each node's `contains`/`extracted.imports` and each claim's `resolved` come
     /// straight from the graph. `verified` is whatever the graph carries — `null`
     /// here, since only `build` stamps it (§4.5) after calling this.
+    #[must_use]
     pub fn from_graph(graph: &Graph) -> Self {
         let territory = graph.territory();
         let contains = compute_contains(&graph.nodes, &territory);
@@ -192,7 +194,7 @@ impl Lock {
     /// `verified` — else any source edit would flip the compare to exit 2 and
     /// freshness (exit 1) could never fire. `build`, the sole stamper, never
     /// calls this.
-    pub fn carry_over_verified(&mut self, committed: &Lock) {
+    pub fn carry_over_verified(&mut self, committed: &Self) {
         for (id, node) in &mut self.nodes {
             let Some(committed_node) = committed.nodes.get(id) else {
                 continue;
@@ -239,7 +241,7 @@ impl LockNode {
             },
             extracted: LockExtracted { imports },
             id: node.id.clone(),
-            kind: node.kind.as_str().to_string(),
+            kind: node.kind.as_str().to_owned(),
             purpose: node.purpose.clone(),
             source: node.source.to_string_lossy().replace('\\', "/"),
         }
@@ -252,7 +254,7 @@ impl LockClaim {
             anchor: claim.anchor.clone(),
             enforced_by: claim.enforced_by.clone(),
             id: claim.slug.clone(),
-            kind: claim.kind.as_str().to_string(),
+            kind: claim.kind.as_str().to_owned(),
             resolved: claim.resolved.clone(),
             text: claim.text.clone(),
             verified: claim.verified.as_ref().map(LockVerified::from),
@@ -275,7 +277,7 @@ fn compute_contains(nodes: &[Node], territory: &Territory) -> BTreeMap<String, V
         let parent_dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
         if let Some(parent) = territory.owner(parent_dir) {
             contains
-                .entry(parent.to_string())
+                .entry(parent.to_owned())
                 .or_default()
                 .push(child.id.clone());
         }
@@ -302,7 +304,7 @@ fn build_landmarks(anchors: &AnchorData, territory: &Territory) -> BTreeMap<Stri
                 Landmark {
                     file: winner.file.clone(),
                     line: winner.line as i64,
-                    node: node.to_string(),
+                    node: node.to_owned(),
                 },
             );
         }
@@ -370,24 +372,25 @@ pub fn parse_lock(text: &str) -> Result<Lock> {
 /// canonical (Unicode-scalar) key order — [`Json::object`] sorts on construction,
 /// so callers may list keys in any order.
 enum Json {
-    Array(Vec<Json>),
+    Array(Vec<Self>),
     Int(i64),
     Null,
-    Object(Vec<(String, Json)>),
+    Object(Vec<(String, Self)>),
     Str(String),
 }
 
 impl Json {
     /// An object with keys sorted into canonical (Unicode-scalar) order. Sorting
     /// `String` keys is a byte-wise compare, which for UTF-8 equals scalar order.
-    fn object(mut entries: Vec<(String, Json)>) -> Self {
+    fn object(mut entries: Vec<(String, Self)>) -> Self {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
-        Json::Object(entries)
+        Self::Object(entries)
     }
 }
 
 /// Serialize a lock to its canonical bytes (§3.2): 2-space pretty-print, sorted
 /// keys, exactly one trailing LF. This is the sole writer of the lock format.
+#[must_use]
 pub fn to_canonical_string(lock: &Lock) -> String {
     let mut out = String::new();
     write_json(&mut out, &lock_to_json(lock), 0);
@@ -397,10 +400,10 @@ pub fn to_canonical_string(lock: &Lock) -> String {
 
 fn lock_to_json(lock: &Lock) -> Json {
     Json::object(vec![
-        ("adrs".to_string(), adrs_to_json(&lock.adrs)),
-        ("landmarks".to_string(), landmarks_to_json(&lock.landmarks)),
-        ("nodes".to_string(), nodes_to_json(&lock.nodes)),
-        ("version".to_string(), Json::Int(lock.version as i64)),
+        ("adrs".to_owned(), adrs_to_json(&lock.adrs)),
+        ("landmarks".to_owned(), landmarks_to_json(&lock.landmarks)),
+        ("nodes".to_owned(), nodes_to_json(&lock.nodes)),
+        ("version".to_owned(), Json::Int(i64::from(lock.version))),
     ])
 }
 
@@ -411,9 +414,9 @@ fn adrs_to_json(adrs: &BTreeMap<String, Adr>) -> Json {
                 (
                     id.clone(),
                     Json::object(vec![
-                        ("number".to_string(), Json::Int(adr.number)),
-                        ("path".to_string(), Json::Str(adr.path.clone())),
-                        ("status".to_string(), Json::Str(adr.status.clone())),
+                        ("number".to_owned(), Json::Int(adr.number)),
+                        ("path".to_owned(), Json::Str(adr.path.clone())),
+                        ("status".to_owned(), Json::Str(adr.status.clone())),
                     ]),
                 )
             })
@@ -429,9 +432,9 @@ fn landmarks_to_json(landmarks: &BTreeMap<String, Landmark>) -> Json {
                 (
                     slug.clone(),
                     Json::object(vec![
-                        ("file".to_string(), Json::Str(lm.file.clone())),
-                        ("line".to_string(), Json::Int(lm.line)),
-                        ("node".to_string(), Json::Str(lm.node.clone())),
+                        ("file".to_owned(), Json::Str(lm.file.clone())),
+                        ("line".to_owned(), Json::Int(lm.line)),
+                        ("node".to_owned(), Json::Str(lm.node.clone())),
                     ]),
                 )
             })
@@ -450,62 +453,62 @@ fn nodes_to_json(nodes: &BTreeMap<String, LockNode>) -> Json {
 
 fn node_to_json(node: &LockNode) -> Json {
     Json::object(vec![
-        ("budget".to_string(), opt_int(node.budget)),
+        ("budget".to_owned(), opt_int(node.budget)),
         (
-            "claims".to_string(),
+            "claims".to_owned(),
             Json::Array(node.claims.iter().map(claim_to_json).collect()),
         ),
-        ("commands".to_string(), str_map_to_json(&node.commands)),
-        ("contains".to_string(), str_array_to_json(&node.contains)),
-        ("declared".to_string(), declared_to_json(&node.declared)),
+        ("commands".to_owned(), str_map_to_json(&node.commands)),
+        ("contains".to_owned(), str_array_to_json(&node.contains)),
+        ("declared".to_owned(), declared_to_json(&node.declared)),
         (
-            "extracted".to_string(),
+            "extracted".to_owned(),
             Json::object(vec![(
-                "imports".to_string(),
+                "imports".to_owned(),
                 str_array_to_json(&node.extracted.imports),
             )]),
         ),
-        ("id".to_string(), Json::Str(node.id.clone())),
-        ("kind".to_string(), Json::Str(node.kind.clone())),
-        ("purpose".to_string(), opt_str(&node.purpose)),
-        ("source".to_string(), Json::Str(node.source.clone())),
+        ("id".to_owned(), Json::Str(node.id.clone())),
+        ("kind".to_owned(), Json::Str(node.kind.clone())),
+        ("purpose".to_owned(), opt_str(&node.purpose)),
+        ("source".to_owned(), Json::Str(node.source.clone())),
     ])
 }
 
 fn declared_to_json(declared: &LockDeclared) -> Json {
     Json::object(vec![
         (
-            "allow".to_string(),
+            "allow".to_owned(),
             Json::Array(
                 declared
                     .allow
                     .iter()
                     .map(|a| {
                         Json::object(vec![
-                            ("edge".to_string(), Json::Str(a.edge.clone())),
-                            ("reason".to_string(), Json::Str(a.reason.clone())),
+                            ("edge".to_owned(), Json::Str(a.edge.clone())),
+                            ("reason".to_owned(), Json::Str(a.reason.clone())),
                         ])
                     })
                     .collect(),
             ),
         ),
         (
-            "decided_by".to_string(),
+            "decided_by".to_owned(),
             str_array_to_json(&declared.decided_by),
         ),
-        ("depends".to_string(), str_array_to_json(&declared.depends)),
+        ("depends".to_owned(), str_array_to_json(&declared.depends)),
     ])
 }
 
 fn claim_to_json(claim: &LockClaim) -> Json {
     Json::object(vec![
-        ("anchor".to_string(), Json::Str(claim.anchor.clone())),
-        ("enforced_by".to_string(), opt_str(&claim.enforced_by)),
-        ("id".to_string(), Json::Str(claim.id.clone())),
-        ("kind".to_string(), Json::Str(claim.kind.clone())),
-        ("resolved".to_string(), opt_str(&claim.resolved)),
-        ("text".to_string(), Json::Str(claim.text.clone())),
-        ("verified".to_string(), verified_to_json(&claim.verified)),
+        ("anchor".to_owned(), Json::Str(claim.anchor.clone())),
+        ("enforced_by".to_owned(), opt_str(&claim.enforced_by)),
+        ("id".to_owned(), Json::Str(claim.id.clone())),
+        ("kind".to_owned(), Json::Str(claim.kind.clone())),
+        ("resolved".to_owned(), opt_str(&claim.resolved)),
+        ("text".to_owned(), Json::Str(claim.text.clone())),
+        ("verified".to_owned(), verified_to_json(&claim.verified)),
     ])
 }
 
@@ -513,8 +516,8 @@ fn verified_to_json(verified: &Option<LockVerified>) -> Json {
     match verified {
         None => Json::Null,
         Some(v) => Json::object(vec![
-            ("digest".to_string(), opt_str(&v.digest)),
-            ("sha".to_string(), Json::Str(v.sha.clone())),
+            ("digest".to_owned(), opt_str(&v.digest)),
+            ("sha".to_owned(), Json::Str(v.sha.clone())),
         ]),
     }
 }

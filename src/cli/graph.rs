@@ -232,7 +232,7 @@ fn head_sha(root: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     Ok(Some(
-        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        String::from_utf8_lossy(&output.stdout).trim().to_owned(),
     ))
 }
 
@@ -395,7 +395,7 @@ fn adr_status(contents: &str) -> String {
     frontmatter_status(contents)
         .or_else(|| inline_status(contents))
         .or_else(|| heading_status(contents))
-        .unwrap_or_else(|| UNKNOWN.to_string())
+        .unwrap_or_else(|| UNKNOWN.to_owned())
 }
 
 /// The MADR YAML-frontmatter status: the `status:` key inside a leading `---` fence,

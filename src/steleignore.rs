@@ -77,6 +77,7 @@ impl Steleignore {
     /// each ancestor directory, then the file, by its last matching pattern (`!`
     /// re-includes; a trailing-`/` pattern judges directories only). An excluded ancestor
     /// excludes everything under it, past any later `!`.
+    #[must_use]
     pub fn is_ignored(&self, path: &str) -> bool {
         let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         (1..=segments.len()).any(|len| {
@@ -115,7 +116,7 @@ impl Pattern {
             .filter(|s| !s.is_empty())
             .map(|seg| match seg {
                 "**" => Segment::DoubleStar,
-                _ => Segment::Glob(seg.to_string()),
+                _ => Segment::Glob(seg.to_owned()),
             })
             .collect();
         if segments.is_empty() {
@@ -124,7 +125,7 @@ impl Pattern {
         if !line.contains('/') {
             segments.insert(0, Segment::DoubleStar);
         }
-        Some(Pattern {
+        Some(Self {
             dir_only,
             negated,
             segments,

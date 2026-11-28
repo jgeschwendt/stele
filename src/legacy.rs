@@ -27,6 +27,7 @@
 //! reads the engine's prose as notation. Test fixtures build the retired tokens from the
 //! constants below rather than spelling them, for the same reason.
 
+use crate::anchors;
 use crate::model::{DECISION_PREFIX, LANDMARK_ANCHOR_PREFIX};
 use crate::parse::{
     MARKER_CLOSE, REGION_BEGIN_PREFIX, REGION_DEFAULT_NAME, REGION_END_MARKER, STELE_INFO,
@@ -55,7 +56,8 @@ const DECIDED_BY_KEY: &str = "decided_by:";
 
 /// How a file in `migrate`'s scan scope is read (§5.1). The kind decides which of the
 /// three notation slots can appear in it; see the module docs for the scoping rationale.
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum SourceKind {
     /// Any file with no bundled markdown handling: a lexical per-line token rewrite.
     Code,
@@ -68,26 +70,25 @@ pub enum SourceKind {
 
 /// Rewrite `contents` from the pre-0.3.0 notation to the glyph notation (§2.5/§5.1),
 /// or `None` when nothing changed — the idempotence a second `stele migrate` relies on.
+#[inline]
 #[must_use]
 pub fn rewrite(kind: SourceKind, contents: &str) -> Option<String> {
     let out = match kind {
-        SourceKind::Code => rewrite_code(contents),
+        // every line token-rewritten lexically; `split_inclusive` preserves each line's
+        // own terminator (and a missing final newline) byte-for-byte
+        SourceKind::Code => {
+            let mut lexed = String::with_capacity(contents.len());
+            for raw in contents.split_inclusive('\n') {
+                let (line, eol) = split_eol(raw);
+                lexed.push_str(&rewrite_tokens(line));
+                lexed.push_str(eol);
+            }
+            lexed
+        }
         SourceKind::Markdown => rewrite_markdown(contents, false),
         SourceKind::Node => rewrite_markdown(contents, true),
     };
     (out != contents).then_some(out)
-}
-
-/// Every line of a non-markdown file, token-rewritten lexically. `split_inclusive`
-/// preserves each line's own terminator (and a missing final newline) byte-for-byte.
-fn rewrite_code(contents: &str) -> String {
-    let mut out = String::with_capacity(contents.len());
-    for raw in contents.split_inclusive('\n') {
-        let (line, eol) = split_eol(raw);
-        out.push_str(&rewrite_tokens(line));
-        out.push_str(eol);
-    }
-    out
 }
 
 /// A markdown file, with `node` selecting the extra node-file slots (block fields and
@@ -138,13 +139,10 @@ fn rewrite_markdown(contents: &str, node: bool) -> String {
 /// Split a `split_inclusive('\n')` chunk into its content and its line terminator
 /// (`"\n"`, `"\r\n"`, or `""` at an unterminated end of file).
 fn split_eol(raw: &str) -> (&str, &str) {
-    match raw.strip_suffix('\n') {
-        Some(body) => match body.strip_suffix('\r') {
-            Some(body) => (body, "\r\n"),
-            None => (body, "\n"),
-        },
-        None => (raw, ""),
-    }
+    raw.strip_suffix('\n').map_or((raw, ""), |body| {
+        body.strip_suffix('\r')
+            .map_or((body, "\n"), |bare| (bare, "\r\n"))
+    })
 }
 
 // ─── comment tokens (§2.5) ───────────────────────────────────────────────────
@@ -159,28 +157,28 @@ fn split_eol(raw: &str) -> (&str, &str) {
 fn rewrite_tokens(fragment: &str) -> String {
     const TOKENS: [(&str, &str); 2] = [
         (LANDMARK_TOKEN, LANDMARK_ANCHOR_PREFIX),
-        (CLAIM_TOKEN, crate::anchors::CLAIM_TOKEN),
+        (CLAIM_TOKEN, anchors::CLAIM_TOKEN),
     ];
     let mut out = String::with_capacity(fragment.len());
     let mut rest = fragment;
     while !rest.is_empty() {
         let hit = TOKENS
             .iter()
-            .find(|(token, _)| rest.starts_with(token))
-            .and_then(|(token, glyph)| {
-                let after = &rest[token.len()..];
-                let spaces = after.len() - after.trim_start_matches([' ', '\t']).len();
-                let payload = &after[spaces..];
-                let has_payload = payload.chars().next().is_some_and(|c| !c.is_whitespace());
-                (spaces > 0 && has_payload).then_some((token.len() + spaces, *glyph))
+            .find(|pair| rest.starts_with(pair.0))
+            .and_then(|pair| {
+                let after = rest.get(pair.0.len()..).unwrap_or_default();
+                let payload = after.trim_start_matches([' ', '\t']);
+                let spaces = after.len().saturating_sub(payload.len());
+                let has_payload = payload.chars().next().is_some_and(|ch| !ch.is_whitespace());
+                (spaces > 0 && has_payload).then_some((pair.0.len().saturating_add(spaces), pair.1))
             });
         if let Some((consumed, glyph)) = hit {
             out.push_str(glyph);
-            rest = &rest[consumed..];
+            rest = rest.get(consumed..).unwrap_or_default();
         } else {
             let ch = rest.chars().next().unwrap_or_default();
             out.push(ch);
-            rest = &rest[ch.len_utf8()..];
+            rest = rest.get(ch.len_utf8()..).unwrap_or_default();
         }
     }
     out
@@ -189,25 +187,33 @@ fn rewrite_tokens(fragment: &str) -> String {
 /// Rewrite the parts of one markdown line that lie inside an HTML comment, carrying the
 /// open/closed state to the next line. Bytes outside a comment are copied verbatim — a
 /// token in prose or in a fence was never a declaration and must not become one.
+#[expect(
+    clippy::single_call_fn,
+    reason = "the per-line step of the markdown walk, reached only outside a fence"
+)]
 fn rewrite_comment_spans(line: &str, in_comment: &mut bool) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
     loop {
         if *in_comment {
-            if let Some(close) = rest.find(crate::anchors::HTML_COMMENT_CLOSE) {
-                out.push_str(&rewrite_tokens(&rest[..close]));
-                out.push_str(crate::anchors::HTML_COMMENT_CLOSE);
-                rest = &rest[close + crate::anchors::HTML_COMMENT_CLOSE.len()..];
+            if let Some(close) = rest.find(anchors::HTML_COMMENT_CLOSE) {
+                let (inside, tail) = rest.split_at_checked(close).unwrap_or_default();
+                out.push_str(&rewrite_tokens(inside));
+                out.push_str(anchors::HTML_COMMENT_CLOSE);
+                rest = tail
+                    .get(anchors::HTML_COMMENT_CLOSE.len()..)
+                    .unwrap_or_default();
                 *in_comment = false;
             } else {
                 out.push_str(&rewrite_tokens(rest));
                 return out;
             }
         } else {
-            if let Some(open) = rest.find(crate::anchors::HTML_COMMENT_OPEN) {
-                let consumed = open + crate::anchors::HTML_COMMENT_OPEN.len();
-                out.push_str(&rest[..consumed]);
-                rest = &rest[consumed..];
+            if let Some(open) = rest.find(anchors::HTML_COMMENT_OPEN) {
+                let consumed = open.saturating_add(anchors::HTML_COMMENT_OPEN.len());
+                let (head, tail) = rest.split_at_checked(consumed).unwrap_or_default();
+                out.push_str(head);
+                rest = tail;
                 *in_comment = true;
             } else {
                 out.push_str(rest);
@@ -227,6 +233,10 @@ fn rewrite_comment_spans(line: &str, in_comment: &mut bool) -> String {
 /// first `-->` (the one-line empty form's closer) are preserved. Like the region parser,
 /// a marker must open its line — and a closer be all of it, or all after the opener — so
 /// one quoted mid-line in prose stays a quotation.
+#[expect(
+    clippy::single_call_fn,
+    reason = "reached only for node files outside an HTML comment, a lazy step of the walk"
+)]
 fn rewrite_region_markers(line: &str) -> String {
     let closer = |rest: &str| {
         if rest.trim() == REGION_END {
@@ -235,8 +245,8 @@ fn rewrite_region_markers(line: &str) -> String {
             rest.to_owned()
         }
     };
-    let start = line.len() - line.trim_start().len();
-    let Some(after) = line[start..].strip_prefix(REGION_BEGIN) else {
+    let (indent, body) = line.split_at(line.len().saturating_sub(line.trim_start().len()));
+    let Some(after) = body.strip_prefix(REGION_BEGIN) else {
         return closer(line);
     };
     if !after.starts_with([' ', '\t']) {
@@ -245,11 +255,11 @@ fn rewrite_region_markers(line: &str) -> String {
     let Some(close) = after.find(MARKER_CLOSE) else {
         return line.to_owned();
     };
-    let inner = after[..close].trim();
-    let (name, annotation) = match inner.find(char::is_whitespace) {
-        Some(end) => (&inner[..end], inner[end..].trim()),
-        None => (inner, ""),
-    };
+    let (inside, tail) = after.split_at_checked(close).unwrap_or_default();
+    let inner = inside.trim();
+    let (name, annotation) = inner
+        .split_once(char::is_whitespace)
+        .map_or((inner, ""), |(word, note)| (word, note.trim()));
     let name = if name.is_empty() {
         REGION_DEFAULT_NAME
     } else {
@@ -261,9 +271,8 @@ fn rewrite_region_markers(line: &str) -> String {
         (_, false) => format!("{REGION_BEGIN_PREFIX} {name} {annotation} {MARKER_CLOSE}"),
     };
     format!(
-        "{}{marker}{}",
-        &line[..start],
-        closer(&after[close + MARKER_CLOSE.len()..])
+        "{indent}{marker}{}",
+        closer(tail.get(MARKER_CLOSE.len()..).unwrap_or_default())
     )
 }
 
@@ -274,8 +283,12 @@ fn rewrite_region_markers(line: &str) -> String {
 /// form. The rewrite is textual — never a YAML re-serialization — so comments, quoting
 /// style, and key order survive byte-for-byte (§5.1). `in_list` carries the block-list
 /// state (`decided_by:` with its entries on following `- ` lines) across calls.
+#[expect(
+    clippy::single_call_fn,
+    reason = "reached only for lines inside the authored block, a lazy step of the walk"
+)]
 fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
-    let indent = line.len() - line.trim_start().len();
+    let indent = line.len().saturating_sub(line.trim_start().len());
     let (head, trimmed) = line.split_at(indent);
 
     if *in_list {
@@ -285,8 +298,7 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
         if let Some(item) = trimmed.strip_prefix('-')
             && item.starts_with([' ', '\t'])
         {
-            let marker = &trimmed[..1];
-            return format!("{head}{marker}{}", rewrite_decision_entry(item));
+            return format!("{head}-{}", rewrite_decision_entry(item));
         }
         *in_list = false;
     }
@@ -300,15 +312,17 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
         if let (Some(open), Some(close)) = (flow.find('['), flow.rfind(']'))
             && open < close
         {
-            let entries: Vec<String> = value[open + 1..close]
+            let entries: Vec<String> = value
+                .get(open.saturating_add(1)..close)
+                .unwrap_or_default()
                 .split(',')
                 .map(rewrite_decision_entry)
                 .collect();
             return format!(
                 "{head}{DECIDED_BY_KEY}{}[{}]{}",
-                &value[..open],
+                value.get(..open).unwrap_or_default(),
                 entries.join(","),
-                &value[close + 1..]
+                value.get(close.saturating_add(1)..).unwrap_or_default()
             );
         }
         return format!("{head}{DECIDED_BY_KEY}{}", rewrite_decision_entry(value));
@@ -321,31 +335,34 @@ fn rewrite_block_line(line: &str, in_list: &mut bool) -> String {
 /// optional `- ` list marker, the spacing after the colon, any quoting, and any trailing
 /// text. `None` when the line is not an `anchor:` field or its value is not a retired
 /// landmark reference (a `path#symbol` anchor is untouched).
+#[expect(
+    clippy::single_call_fn,
+    reason = "the lazy tail of rewrite_block_line, reached only when no decided_by key matched"
+)]
 fn rewrite_anchor_line(head: &str, trimmed: &str) -> Option<String> {
     let mut key_head = head.to_owned();
     let mut rest = trimmed;
     if let Some(item) = rest.strip_prefix('-')
         && item.starts_with([' ', '\t'])
     {
-        let spaces = item.len() - item.trim_start().len();
-        key_head.push_str(&rest[..=spaces]);
-        rest = &item[spaces..];
+        let spaces = item.len().saturating_sub(item.trim_start().len());
+        let (marker, tail) = rest
+            .split_at_checked(spaces.saturating_add(1))
+            .unwrap_or_default();
+        key_head.push_str(marker);
+        rest = tail;
     }
     let value = rest.strip_prefix(ANCHOR_KEY)?;
-    let spaces = value.len() - value.trim_start().len();
-    if spaces == 0 {
+    let (gap, payload) = value.split_at(value.len().saturating_sub(value.trim_start().len()));
+    if gap.is_empty() {
         return None;
     }
-    let payload = &value[spaces..];
     let token_end = payload.find(char::is_whitespace).unwrap_or(payload.len());
     let (token, tail) = payload.split_at(token_end);
     let (quote, body) = split_quotes(token);
     let slug = body.strip_prefix(ANCHOR_PREFIX)?;
     let migrated = requote(quote, &format!("{LANDMARK_ANCHOR_PREFIX}{slug}"));
-    Some(format!(
-        "{key_head}{ANCHOR_KEY}{}{migrated}{tail}",
-        &value[..spaces]
-    ))
+    Some(format!("{key_head}{ANCHOR_KEY}{gap}{migrated}{tail}"))
 }
 
 /// Rewrite one `decided_by` entry in place, preserving the whitespace around it. A
@@ -355,23 +372,25 @@ fn rewrite_anchor_line(head: &str, trimmed: &str) -> Option<String> {
 /// — is returned untouched, which is what makes a second run a no-op.
 fn rewrite_decision_entry(raw: &str) -> String {
     let kept = uncommented(raw).trim_end();
-    let lead = kept.len() - kept.trim_start().len();
-    let core = &kept[lead..];
+    let (lead, core) = kept.split_at(kept.len().saturating_sub(kept.trim_start().len()));
     let (quote, body) = split_quotes(core);
     let Some((dir, number)) = body.rsplit_once('/') else {
         return raw.to_owned();
     };
-    if dir.is_empty() || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+    if dir.is_empty() || number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return raw.to_owned();
     }
     if !dir
         .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+        .all(|byte| byte.is_ascii_alphanumeric() || b"._-/".contains(&byte))
     {
         return raw.to_owned();
     }
     let migrated = requote(quote, &format!("{DECISION_PREFIX}{number}"));
-    format!("{}{migrated}{}", &raw[..lead], &raw[kept.len()..])
+    format!(
+        "{lead}{migrated}{}",
+        raw.get(kept.len()..).unwrap_or_default()
+    )
 }
 
 /// `value` up to its trailing YAML comment — a `#` after whitespace — so a comment
@@ -379,8 +398,9 @@ fn rewrite_decision_entry(raw: &str) -> String {
 fn uncommented(value: &str) -> &str {
     value
         .match_indices('#')
-        .find(|&(at, _)| value[..at].ends_with([' ', '\t']))
-        .map_or(value, |(at, _)| &value[..at])
+        .filter_map(|(at, _)| value.get(..at))
+        .find(|before| before.ends_with([' ', '\t']))
+        .unwrap_or(value)
 }
 
 /// Split a fully-quoted scalar into its quote character and its body; an unquoted (or
@@ -390,7 +410,9 @@ fn split_quotes(scalar: &str) -> (Option<char>, &str) {
     match chars.next() {
         Some(quote @ ('"' | '\'')) if scalar.len() > 1 && scalar.ends_with(quote) => (
             Some(quote),
-            &scalar[quote.len_utf8()..scalar.len() - quote.len_utf8()],
+            scalar
+                .get(quote.len_utf8()..scalar.len().saturating_sub(quote.len_utf8()))
+                .unwrap_or_default(),
         ),
         _ => (None, scalar),
     }
@@ -398,10 +420,7 @@ fn split_quotes(scalar: &str) -> (Option<char>, &str) {
 
 /// Restore the quoting [`split_quotes`] removed.
 fn requote(quote: Option<char>, body: &str) -> String {
-    match quote {
-        Some(quote) => format!("{quote}{body}{quote}"),
-        None => body.to_owned(),
-    }
+    quote.map_or_else(|| body.to_owned(), |mark| format!("{mark}{body}{mark}"))
 }
 
 #[cfg(test)]
@@ -413,10 +432,6 @@ mod tests {
     /// token it would rewrite. Fixtures build them from the constants instead.
     fn landmark(slug: &str) -> String {
         format!("{LANDMARK_TOKEN} {slug}")
-    }
-
-    fn claim(addr: &str) -> String {
-        format!("{CLAIM_TOKEN} {addr}")
     }
 
     fn code(contents: &str) -> String {
@@ -432,9 +447,8 @@ mod tests {
     #[test]
     fn code_tokens_become_glyphs_and_keep_the_rest_of_the_line() {
         let src = format!(
-            "  # {} — the cap\n  # {}\n",
-            landmark("refund-cap"),
-            claim("billing/refund-cap")
+            "  # {} — the cap\n  # {CLAIM_TOKEN} billing/refund-cap\n",
+            landmark("refund-cap")
         );
         assert_eq!(
             code(&src),

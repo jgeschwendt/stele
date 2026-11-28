@@ -22,13 +22,18 @@
 //! classes (`[a-z]`) and backslash escapes are not parsed.
 
 use crate::model::{Result, SteleError};
+use std::fs::read;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// The committed root exclude file (§2.4).
 const STELEIGNORE_FILE: &str = ".steleignore";
 
+/// The spanning segment: a whole-segment `**`.
+const DOUBLE_STAR: &str = "**";
+
 /// The compiled root `.steleignore`: an ordered pattern list matched last-wins.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Steleignore {
     patterns: Vec<Pattern>,
 }
@@ -36,33 +41,48 @@ pub struct Steleignore {
 /// One compiled ignore pattern. `segments` is the `/`-split glob (a leading `**` is
 /// synthesized for a slash-free pattern so it matches at any depth); `dir_only` marks a
 /// trailing-slash pattern that matches directories only; `negated` marks a `!` pattern.
+#[derive(Debug)]
 struct Pattern {
     dir_only: bool,
     negated: bool,
-    segments: Vec<Segment>,
-}
-
-/// A single path segment of a pattern: `**` (spanning) or a within-segment glob.
-enum Segment {
-    DoubleStar,
-    Glob(String),
+    segments: Vec<String>,
 }
 
 impl Steleignore {
+    /// Whether a repo-root-relative POSIX `path` is excluded (§2.4), judged as git walks:
+    /// each ancestor directory, then the file, by its last matching pattern (`!`
+    /// re-includes; a trailing-`/` pattern judges directories only). An excluded ancestor
+    /// excludes everything under it, past any later `!`.
+    #[inline]
+    #[must_use]
+    pub fn is_ignored(&self, path: &str) -> bool {
+        let segments: Vec<&str> = path.split('/').filter(|seg| !seg.is_empty()).collect();
+        (1..=segments.len())
+            .filter_map(|len| segments.get(..len))
+            .any(|prefix| {
+                let file = prefix.len() == segments.len();
+                (self.patterns.iter().rev())
+                    .find(|pat| !(file && pat.dir_only) && seg_match(&pat.segments, prefix))
+                    .is_some_and(|pat| !pat.negated)
+            })
+    }
+
     /// Load the root `.steleignore` (§2.4). Absent → an empty matcher (ignore nothing),
     /// which is why a repo without one behaves exactly as before this feature.
+    #[inline]
     pub fn load(root: &Path) -> Result<Self> {
-        match std::fs::read(root.join(STELEIGNORE_FILE)) {
+        match read(root.join(STELEIGNORE_FILE)) {
             Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(SteleError::internal(format!(
-                "read {STELEIGNORE_FILE}: {e}"
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(err) => Err(SteleError::internal(format!(
+                "read {STELEIGNORE_FILE}: {err}"
             ))),
         }
     }
 
     /// Compile every non-comment line into a [`Pattern`] (§2.4 gitignore subset); a
     /// leading BOM is skipped, as git skips it.
+    #[inline]
     pub fn parse(contents: &str) -> Self {
         Self {
             patterns: contents
@@ -72,25 +92,14 @@ impl Steleignore {
                 .collect(),
         }
     }
-
-    /// Whether a repo-root-relative POSIX `path` is excluded (§2.4), judged as git walks:
-    /// each ancestor directory, then the file, by its last matching pattern (`!`
-    /// re-includes; a trailing-`/` pattern judges directories only). An excluded ancestor
-    /// excludes everything under it, past any later `!`.
-    #[must_use]
-    pub fn is_ignored(&self, path: &str) -> bool {
-        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        (1..=segments.len()).any(|len| {
-            let file = len == segments.len();
-            (self.patterns.iter().rev())
-                .find(|p| !(file && p.dir_only) && seg_match(&p.segments, &segments[..len]))
-                .is_some_and(|p| !p.negated)
-        })
-    }
 }
 
 impl Pattern {
     /// Compile one `.steleignore` line, or `None` for a blank/comment line.
+    #[expect(
+        clippy::single_call_fn,
+        reason = "the filter_map callback in Steleignore::parse, not a once-per-run step"
+    )]
     fn parse(raw: &str) -> Option<Self> {
         // A CRLF file leaves a trailing CR; trailing spaces are insignificant in the
         // gitignore subset we support (escaped trailing spaces are not modeled).
@@ -99,31 +108,26 @@ impl Pattern {
             return None;
         }
 
-        let (negated, line) = match line.strip_prefix('!') {
-            Some(rest) => (true, rest),
-            None => (false, line),
-        };
-        let (dir_only, line) = match line.strip_suffix('/') {
-            Some(rest) => (true, rest),
-            None => (false, line),
-        };
+        let (negated, line) = line
+            .strip_prefix('!')
+            .map_or((false, line), |rest| (true, rest));
+        let (dir_only, line) = line
+            .strip_suffix('/')
+            .map_or((false, line), |rest| (true, rest));
 
         // Any remaining `/` (leading or internal) anchors the pattern to the repo root;
         // a slash-free pattern matches at any depth, expressed as a leading `**`. A pattern
         // with no segment left (`/`, `!`) matches nothing, as in git.
-        let mut segments: Vec<Segment> = line
+        let mut segments: Vec<String> = line
             .split('/')
-            .filter(|s| !s.is_empty())
-            .map(|seg| match seg {
-                "**" => Segment::DoubleStar,
-                _ => Segment::Glob(seg.to_owned()),
-            })
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
             .collect();
         if segments.is_empty() {
             return None;
         }
         if !line.contains('/') {
-            segments.insert(0, Segment::DoubleStar);
+            segments.insert(0, DOUBLE_STAR.to_owned());
         }
         Some(Self {
             dir_only,
@@ -136,50 +140,63 @@ impl Pattern {
 /// Match a pattern's segment list against a candidate segment list, `**` spanning zero
 /// or more segments — one or more when trailing, so `dir/**` matches inside `dir`, never
 /// `dir` itself. A full (both-exhausted) match is required.
-fn seg_match(pattern: &[Segment], candidate: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => candidate.is_empty(),
-        Some((Segment::DoubleStar, rest)) => (usize::from(rest.is_empty())..=candidate.len())
-            .any(|skip| seg_match(rest, &candidate[skip..])),
-        Some((Segment::Glob(glob), rest)) => match candidate.split_first() {
-            Some((head, tail)) if glob_match(glob, head) => seg_match(rest, tail),
-            _ => false,
-        },
-    }
+fn seg_match(pattern: &[String], candidate: &[&str]) -> bool {
+    pattern
+        .split_first()
+        .map_or(candidate.is_empty(), |(glob, rest)| {
+            if glob == DOUBLE_STAR {
+                (usize::from(rest.is_empty())..=candidate.len()).any(|skip| {
+                    candidate
+                        .get(skip..)
+                        .is_some_and(|tail| seg_match(rest, tail))
+                })
+            } else {
+                candidate
+                    .split_first()
+                    .is_some_and(|(head, tail)| glob_match(glob, head) && seg_match(rest, tail))
+            }
+        })
 }
 
 /// Match a single-segment glob (`*` any run, `?` one char, else literal) against `text`.
 /// Iterative wildcard matching with `*`-backtracking; `/` never appears in a segment.
+#[expect(
+    clippy::single_call_fn,
+    reason = "runs per segment inside the recursive matcher, not a once-per-run step"
+)]
 fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0, 0);
-    let (mut star, mut resume) = (None, 0);
-    while ti < text.len() {
-        if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < pattern.len() && pattern[pi] == '*' {
-            star = Some(pi);
-            resume = ti;
-            pi += 1;
-        } else if let Some(star) = star {
-            pi = star + 1;
-            resume += 1;
-            ti = resume;
+    let (mut pat_at, mut text_at) = (0usize, 0usize);
+    let (mut star, mut resume) = (None, 0usize);
+    while let Some(&text_char) = text.get(text_at) {
+        let pat_char = pattern.get(pat_at).copied();
+        if pat_char == Some('?') || pat_char == Some(text_char) {
+            pat_at = pat_at.saturating_add(1);
+            text_at = text_at.saturating_add(1);
+        } else if pat_char == Some('*') {
+            star = Some(pat_at);
+            resume = text_at;
+            pat_at = pat_at.saturating_add(1);
+        } else if let Some(star_at) = star {
+            pat_at = star_at.saturating_add(1);
+            resume = resume.saturating_add(1);
+            text_at = resume;
         } else {
             return false;
         }
     }
-    while pi < pattern.len() && pattern[pi] == '*' {
-        pi += 1;
+    while pattern.get(pat_at) == Some(&'*') {
+        pat_at = pat_at.saturating_add(1);
     }
-    pi == pattern.len()
+    pat_at == pattern.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{config, model::ExitCode};
+    use std::fs::create_dir_all;
 
     fn ig(patterns: &str, path: &str) -> bool {
         Steleignore::parse(patterns).is_ignored(path)
@@ -187,18 +204,18 @@ mod tests {
 
     #[test]
     fn dir_pattern_excludes_the_whole_subtree() {
-        let s = "tests/fixtures/\n";
-        assert!(ig(s, "tests/fixtures/acme/AGENTS.md"));
-        assert!(ig(s, "tests/fixtures/acme/apps/web/refund.ex"));
+        let rules = "tests/fixtures/\n";
+        assert!(ig(rules, "tests/fixtures/acme/AGENTS.md"));
+        assert!(ig(rules, "tests/fixtures/acme/apps/web/refund.ex"));
         // The directory itself and sibling files stay visible.
-        assert!(!ig(s, "tests/cli.rs"));
-        assert!(!ig(s, "tests/fixtures.md"));
+        assert!(!ig(rules, "tests/cli.rs"));
+        assert!(!ig(rules, "tests/fixtures.md"));
     }
 
     #[test]
     fn blank_and_comment_lines_are_skipped() {
-        let s = "# a comment\n\n  \ntests/fixtures/\n";
-        assert!(ig(s, "tests/fixtures/x"));
+        let rules = "# a comment\n\n  \ntests/fixtures/\n";
+        assert!(ig(rules, "tests/fixtures/x"));
         // A pattern with no segment left (`/`, `//`, a bare `!`) matches nothing, as in git.
         assert_eq!(
             Steleignore::parse("# only comments\n\n/\n//\n!\n")
@@ -212,33 +229,30 @@ mod tests {
     fn an_unreadable_input_file_is_an_internal_error() {
         // A directory where `.steleignore` or `.stele/config.toml` belongs: exit 3, not a skip.
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".stele/config.toml")).unwrap();
-        std::fs::create_dir(dir.path().join(STELEIGNORE_FILE)).unwrap();
-        let internal = Some(crate::model::ExitCode::Internal);
+        create_dir_all(dir.path().join(".stele/config.toml")).unwrap();
+        create_dir_all(dir.path().join(STELEIGNORE_FILE)).unwrap();
+        let internal = Some(ExitCode::Internal);
         assert_eq!(
-            Steleignore::load(dir.path()).err().map(|e| e.exit),
+            Steleignore::load(dir.path()).err().map(|err| err.exit),
             internal
         );
-        assert_eq!(
-            crate::config::load(dir.path()).err().map(|e| e.exit),
-            internal
-        );
+        assert_eq!(config::load(dir.path()).err().map(|err| err.exit), internal);
     }
 
     #[test]
     fn slash_free_pattern_matches_at_any_depth() {
-        let s = "node_modules\n";
-        assert!(ig(s, "node_modules/pkg/index.js"));
-        assert!(ig(s, "apps/web/node_modules/pkg/index.js"));
-        assert!(!ig(s, "apps/web/src/node_modules_helper.rs"));
+        let rules = "node_modules\n";
+        assert!(ig(rules, "node_modules/pkg/index.js"));
+        assert!(ig(rules, "apps/web/node_modules/pkg/index.js"));
+        assert!(!ig(rules, "apps/web/src/node_modules_helper.rs"));
     }
 
     #[test]
     fn anchored_pattern_binds_to_the_root() {
-        let s = "/target\n";
-        assert!(ig(s, "target/debug/stele"));
+        let rules = "/target\n";
+        assert!(ig(rules, "target/debug/stele"));
         // A deeper `target` is untouched by the root-anchored pattern.
-        assert!(!ig(s, "crates/inner/target/x"));
+        assert!(!ig(rules, "crates/inner/target/x"));
     }
 
     #[test]
@@ -253,9 +267,9 @@ mod tests {
 
     #[test]
     fn negation_reincludes_last_wins() {
-        let s = "*.log\n!keep.log\n";
-        assert!(ig(s, "a/debug.log"));
-        assert!(!ig(s, "a/keep.log"));
+        let rules = "*.log\n!keep.log\n";
+        assert!(ig(rules, "a/debug.log"));
+        assert!(!ig(rules, "a/keep.log"));
     }
 
     #[test]

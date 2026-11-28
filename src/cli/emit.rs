@@ -9,10 +9,11 @@ use super::{
 use crate::config;
 use crate::emit;
 use crate::lock::{self, Lock, LockNode};
-use crate::model::{ExitCode, Result, SteleError};
+use crate::model::{ExitCode, Result, SYSTEM_ID, SteleError};
 use crate::parse;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{read, read_dir, read_to_string, remove_file, write};
 use std::path::{Path, PathBuf};
 
 /// The `emit --check` flag (§3.1): render to memory and diff against on-disk regions
@@ -46,6 +47,10 @@ const CLAUDE_LOCAL_SHIM: &str = "CLAUDE.local.md";
 /// writing (divergence → exit 1, §3.1); `--claude-rules` additionally renders
 /// path-scoped `.claude/rules/*.md` (§3.3, opt-in). Like `node`/`blame` it trusts the
 /// committed lock and does not byte-compare — staleness is `check`'s job (§5.3).
+#[expect(
+    clippy::single_call_fn,
+    reason = "verb entry dispatched once from the command table"
+)]
 pub(super) fn emit(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
     let _config = config::load(&ws.home)?;
     let on_disk = read_committed_lock(&ws.home)?;
@@ -82,6 +87,10 @@ pub(super) fn emit(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
 /// shim, and (when `claude_rules`) render `.claude/rules/*.md`. `emit` rewrites strictly
 /// between markers and under `.stele/`/`.claude/` — never the marker lines or authored
 /// prose (§5.1).
+#[expect(
+    clippy::single_call_fn,
+    reason = "the write mode of emit, taken whenever `--check` is absent"
+)]
 fn emit_write(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<CommandOutput> {
     let root = &ws.home;
     // An id collision or a hand-authored target in the rules projection is an input error
@@ -90,7 +99,21 @@ fn emit_write(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<Command
         .then(|| render_claude_rules(lock))
         .transpose()?;
     for name in rules.iter().flat_map(BTreeMap::keys) {
-        refuse_foreign_rule(root, name)?;
+        // guard one generated `.claude/rules/<name>` (§3.3) before the first write: a target that
+        // exists and does NOT open with [`emit::CLAUDE_RULE_MARKER`] is a foreign file, refused
+        // with an exit-2 input error naming it (never overwrite a team's rule); an absent or
+        // marker-carrying target may be (re)generated. Bytes, not text: a non-UTF-8 rule is
+        // foreign, never mistaken for an absent one.
+        if let Ok(existing) = read(root.join(CLAUDE_RULES_DIR).join(name))
+            && !existing.starts_with(emit::CLAUDE_RULE_MARKER.as_bytes())
+        {
+            return Err(SteleError::input(
+                format!("{CLAUDE_RULES_DIR}/{name}"),
+                1,
+                "refusing to overwrite a hand-authored .claude/rules file (no stele marker line); \
+                 move it aside or delete it, then re-run stele emit --claude-rules",
+            ));
+        }
     }
     // Every region renders and validates before the first write: no half-written tree.
     let mut writes = Vec::new();
@@ -99,11 +122,21 @@ fn emit_write(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<Command
         let contents = read_node_agents(root, &path)?;
         let region = require_region(&path, &contents)?;
         let rendered = emit::render_region(lock, node);
-        let head = &contents[..region.content_start];
+        let head = contents.get(..region.content_start).unwrap_or_default();
+        // the LF that terminates the begin marker's line before `emit` fills a region for the
+        // first time (§3.1/§7): the one-line empty form `<!-- @stele --><!-- @end -->` that
+        // `init` scaffolds owns no bytes and no newline, so filling it with non-empty content
+        // must close the marker line, or the first `emit` would render a form no later `emit`
+        // reproduces and `emit --check` would diverge forever; empty content (a childless
+        // component's region) leaves the one-line form byte-identical
+        let lead = if rendered.is_empty() || head.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
         let updated = format!(
-            "{head}{}{rendered}{}",
-            region_lead(head, &rendered),
-            &contents[region.content_end..]
+            "{head}{lead}{rendered}{}",
+            contents.get(region.content_end..).unwrap_or_default()
         );
         if updated != contents {
             let target = in_tree_target(root, &path).ok_or_else(|| {
@@ -116,16 +149,97 @@ fn emit_write(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<Command
             writes.push((root.join(target), updated));
         }
     }
-    for (target, updated) in &writes {
-        write_atomic(target, updated, None)?;
+    for entry in &writes {
+        write_atomic(&entry.0, &entry.1, None)?;
     }
 
     for (name, content) in indexes(lock) {
         write_under_root(root, INDEX_DIR, name, &content)?;
     }
-    ensure_shim(ws, lock)?;
+    // ensure the harness shims exist when the graph declares a system node (§3.3/§3.5),
+    // mode-aware. Normal: `CLAUDE.md` = `@AGENTS.md` at the graph home AND one beside every
+    // nested node's AGENTS.md — Claude Code loads no AGENTS.md natively at any level, so
+    // without the nested shim a node file is invisible (verified empirically 2026-09-16,
+    // 2.1.273). Undercover: `CLAUDE.local.md` at the invoking WORK-tree root, a single relative
+    // `@`-import of the overlay root node (§3.5) — exactly one materialized file, so no nested
+    // shims (nothing is ever written under `.stele/tree/`). All are only-if-absent — an existing
+    // shim is the operator's (or team's) and is never overwritten, even when it differs; a
+    // symlink there, even dangling, counts as existing, so a repo-planted link never steers the
+    // write outside the tree. Ensure-on-write only: `emit --check` does NOT diff any shim (a
+    // shim is not a generated region).
+    if lock.nodes.contains_key(SYSTEM_ID) {
+        match ws.mode {
+            Mode::Normal => {
+                let path = ws.home.join(CLAUDE_SHIM);
+                if path.symlink_metadata().is_err() {
+                    write(&path, CLAUDE_SHIM_CONTENT).map_err(|err| {
+                        SteleError::internal(format!("write {CLAUDE_SHIM}: {err}"))
+                    })?;
+                }
+                // the root node's shim is the one just written, so the only-if-absent guard
+                // skips it
+                for node in lock.nodes.values() {
+                    let nested = ws.home.join(&node.source).with_file_name(CLAUDE_SHIM);
+                    if nested.symlink_metadata().is_ok() {
+                        continue;
+                    }
+                    write(&nested, CLAUDE_SHIM_CONTENT).map_err(|err| {
+                        SteleError::internal(format!("write {}: {err}", nested.display()))
+                    })?;
+                }
+            }
+            Mode::Undercover => {
+                // The shim belongs at the invoking work-tree root (`ws.work`, §3.5), where the
+                // root-anchored `/CLAUDE.local.md` exclude entry matches.
+                let path = ws.work.join(CLAUDE_LOCAL_SHIM);
+                if path.symlink_metadata().is_err() {
+                    // the relative path from the canonicalized work-tree root to the overlay root
+                    // node file `<home>/.stele/tree/AGENTS.md`, for the shim's `@`-import: both
+                    // roots canonicalized (§3.5), the common prefix stripped, one `..` per
+                    // remaining work component, then the remaining home components and the
+                    // overlay tail
+                    let canon_work = ws.work.canonicalize().unwrap_or_else(|_| ws.work.clone());
+                    let canon_home = ws.home.canonicalize().unwrap_or_else(|_| ws.home.clone());
+                    let work_comps: Vec<_> = canon_work.components().collect();
+                    let home_comps: Vec<_> = canon_home.components().collect();
+                    let common = work_comps
+                        .iter()
+                        .zip(&home_comps)
+                        .take_while(|pair| pair.0 == pair.1)
+                        .count();
+                    let mut import = PathBuf::new();
+                    for _ in common..work_comps.len() {
+                        import.push("..");
+                    }
+                    for comp in home_comps.iter().skip(common) {
+                        import.push(comp.as_os_str());
+                    }
+                    import.push(TREE_DIR);
+                    import.push("AGENTS.md");
+                    write(
+                        &path,
+                        format!("@{}\n", import.to_string_lossy().replace('\\', "/")),
+                    )
+                    .map_err(|err| {
+                        SteleError::internal(format!("write {CLAUDE_LOCAL_SHIM}: {err}"))
+                    })?;
+                }
+            }
+        }
+    }
     if let Some(rules) = rules {
-        write_claude_rules(root, &rules)?;
+        // Prune first: on a case-folding filesystem a write keeps an existing entry's case, so
+        // after a case-only rename (`Billing` → `billing`) a later prune of `Billing.md` would
+        // delete the rule just written. Each write is gated on the stele marker (above): a
+        // foreign file is NEVER clobbered nor pruned.
+        for name in stale_claude_rules(root, &rules) {
+            remove_file(root.join(CLAUDE_RULES_DIR).join(&name)).map_err(|err| {
+                SteleError::internal(format!("remove {CLAUDE_RULES_DIR}/{name}: {err}"))
+            })?;
+        }
+        for (name, entry) in &rules {
+            write_under_root(root, CLAUDE_RULES_DIR, name, &entry.1)?;
+        }
     }
 
     let regions = lock.nodes.len();
@@ -145,24 +259,14 @@ fn indexes(lock: &Lock) -> [(&'static str, String); 2] {
     ]
 }
 
-/// The LF that terminates the begin marker's line before `emit` fills a region for the
-/// first time (§3.1/§7). The one-line empty form `<!-- @stele --><!-- @end -->` that
-/// `init` scaffolds owns no bytes and no newline, so filling it with non-empty content
-/// must close the marker line — otherwise the first `emit` would render a form no later
-/// `emit` reproduces, and `emit --check` would diverge forever. Empty content (a
-/// childless component's region) leaves the one-line form byte-identical.
-fn region_lead(head: &str, rendered: &str) -> &'static str {
-    if rendered.is_empty() || head.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    }
-}
-
 /// Render to memory and byte-diff against on-disk regions and index files (§3.1) — and,
 /// when `claude_rules`, the `.claude/rules/*.md` projection, a stale marker-stamped file
 /// included; any divergence is an assertion failure (exit 1) naming each divergent file.
 /// Missing regions and malformed markers remain input errors (exit 2), same as `emit`.
+#[expect(
+    clippy::single_call_fn,
+    reason = "the check mode of emit, taken only on `--check`"
+)]
 fn emit_check(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<CommandOutput> {
     let root = &ws.home;
     let mut divergent: Vec<String> = Vec::new();
@@ -170,7 +274,9 @@ fn emit_check(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<Command
         let path = node_agents_path(ws, node);
         let contents = read_node_agents(root, &path)?;
         let region = require_region(&path, &contents)?;
-        if contents[region.content_start..region.content_end] != *emit::render_region(lock, node) {
+        if contents.get(region.content_start..region.content_end)
+            != Some(emit::render_region(lock, node).as_str())
+        {
             divergent.push(path.display().to_string());
         }
     }
@@ -179,8 +285,8 @@ fn emit_check(ws: &Workspace, lock: &Lock, claude_rules: bool) -> Result<Command
     }
     if claude_rules {
         let rules = render_claude_rules(lock)?;
-        for (name, (_, content)) in &rules {
-            check_file(root, CLAUDE_RULES_DIR, name, content, &mut divergent);
+        for (name, entry) in &rules {
+            check_file(root, CLAUDE_RULES_DIR, name, &entry.1, &mut divergent);
         }
         divergent.extend(
             stale_claude_rules(root, &rules)
@@ -243,111 +349,6 @@ fn require_region(path: &Path, contents: &str) -> Result<parse::Region> {
     })
 }
 
-/// Ensure the harness shims exist when the graph declares a system node (§3.3/§3.5),
-/// mode-aware. Normal: `CLAUDE.md` = `@AGENTS.md` at the graph home (today's behavior,
-/// byte-identical) AND one beside every nested node's AGENTS.md — Claude Code loads no
-/// AGENTS.md natively at any level, so without the nested shim a node file is invisible
-/// (verified empirically 2026-09-16, 2.1.273). Undercover: `CLAUDE.local.md` at the invoking
-/// WORK-tree root, a single relative `@`-import of the overlay root node (§3.5) — exactly one
-/// materialized file, so no nested shims (nothing is ever written under `.stele/tree/`).
-/// All are only-if-absent — an existing shim is the operator's (or team's) and is never
-/// overwritten, even when it differs; a symlink there, even dangling, counts as existing,
-/// so a repo-planted link never steers the write outside the tree. This is ensure-on-write
-/// only; `emit --check` does NOT diff any shim (a shim is not a generated region — see
-/// [`emit_check`]).
-fn ensure_shim(ws: &Workspace, lock: &Lock) -> Result<()> {
-    if !lock.nodes.contains_key(crate::model::SYSTEM_ID) {
-        return Ok(());
-    }
-    match ws.mode {
-        Mode::Normal => {
-            let path = ws.home.join(CLAUDE_SHIM);
-            if path.symlink_metadata().is_err() {
-                std::fs::write(&path, CLAUDE_SHIM_CONTENT)
-                    .map_err(|e| SteleError::internal(format!("write {CLAUDE_SHIM}: {e}")))?;
-            }
-            ensure_nested_shims(ws, lock)
-        }
-        Mode::Undercover => {
-            // The shim belongs at the invoking work-tree root (`ws.work`, §3.5), where the
-            // root-anchored `/CLAUDE.local.md` exclude entry matches.
-            let path = ws.work.join(CLAUDE_LOCAL_SHIM);
-            if path.symlink_metadata().is_ok() {
-                return Ok(());
-            }
-            let import = shim_import_path(&ws.work, &ws.home);
-            let content = format!("@{}\n", import.to_string_lossy().replace('\\', "/"));
-            std::fs::write(&path, content)
-                .map_err(|e| SteleError::internal(format!("write {CLAUDE_LOCAL_SHIM}: {e}")))
-        }
-    }
-}
-
-/// Ensure a `CLAUDE.md` = `@AGENTS.md` shim beside every NESTED node's AGENTS.md (§3.3),
-/// normal mode only. The root node's shim is the one [`ensure_shim`] just wrote, so the
-/// only-if-absent guard skips it. Only-if-absent, exactly like the root shim: a directory
-/// that already carries a `CLAUDE.md` keeps the team's file byte-for-byte, and
-/// `emit --check` never diffs these.
-fn ensure_nested_shims(ws: &Workspace, lock: &Lock) -> Result<()> {
-    for node in lock.nodes.values() {
-        let path = ws.home.join(&node.source).with_file_name(CLAUDE_SHIM);
-        if path.symlink_metadata().is_ok() {
-            continue;
-        }
-        std::fs::write(&path, CLAUDE_SHIM_CONTENT)
-            .map_err(|e| SteleError::internal(format!("write {}: {e}", path.display())))?;
-    }
-    Ok(())
-}
-
-/// The relative path from the canonicalized work-tree root to the overlay root node file
-/// `<home>/.stele/tree/AGENTS.md` (§3.5), for the undercover shim's `@`-import. Both roots
-/// are canonicalized (symlinks resolved on each, per §3.5) before comparison; the path is
-/// then the common canonical prefix stripped, one `..` per remaining work component, the
-/// remaining home components, and the overlay tail. Same checkout → `.stele/tree/AGENTS.md`;
-/// a work tree one level below the home → `../.stele/tree/AGENTS.md`; a sibling worktree →
-/// `../<home-dir>/.stele/tree/AGENTS.md`.
-fn shim_import_path(work: &Path, home: &Path) -> PathBuf {
-    let canon_work = work.canonicalize().unwrap_or_else(|_| work.to_path_buf());
-    let canon_home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    let work_comps: Vec<_> = canon_work.components().collect();
-    let home_comps: Vec<_> = canon_home.components().collect();
-    let common = work_comps
-        .iter()
-        .zip(&home_comps)
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut rel = PathBuf::new();
-    for _ in common..work_comps.len() {
-        rel.push("..");
-    }
-    for comp in &home_comps[common..] {
-        rel.push(comp.as_os_str());
-    }
-    rel.push(TREE_DIR);
-    rel.push("AGENTS.md");
-    rel
-}
-
-/// Remove every marker-stamped `.claude/rules/` file no node renders any more, then render
-/// one `.claude/rules/<slug>.md` per node that declares claims (§3.3, opt-in). Each write is gated on the
-/// stele marker: a target that is absent or already opens with [`emit::CLAUDE_RULE_MARKER`]
-/// is (re)generated; a foreign file (a hand-authored rule with no marker) is NEVER clobbered
-/// nor pruned — clobbering it is an exit-2 input error naming the file.
-fn write_claude_rules(root: &Path, rules: &BTreeMap<String, (&str, String)>) -> Result<()> {
-    // Prune first: on a case-folding filesystem a write keeps an existing entry's case, so
-    // after a case-only rename (`Billing` → `billing`) a later prune of `Billing.md` would
-    // delete the rule just written.
-    for name in stale_claude_rules(root, rules) {
-        std::fs::remove_file(root.join(CLAUDE_RULES_DIR).join(&name))
-            .map_err(|e| SteleError::internal(format!("remove {CLAUDE_RULES_DIR}/{name}: {e}")))?;
-    }
-    for (name, (_, content)) in rules {
-        write_under_root(root, CLAUDE_RULES_DIR, name, content)?;
-    }
-    Ok(())
-}
-
 /// The `.claude/rules/` projection (§3.3): filename → (node id, content) for every node that
 /// declares claims. [`emit::rule_slug`] flattens `/`, so two ids can share a filename (`a/b`
 /// and `a-b`; `root` and the system node), and a case-folding filesystem (APFS, NTFS) makes
@@ -355,16 +356,19 @@ fn write_claude_rules(root: &Path, rules: &BTreeMap<String, (&str, String)>) -> 
 /// overwrite.
 fn render_claude_rules(lock: &Lock) -> Result<BTreeMap<String, (&str, String)>> {
     let mut rules: BTreeMap<String, (&str, String)> = BTreeMap::new();
-    for (id, node) in lock.nodes.iter().filter(|(_, n)| !n.claims.is_empty()) {
+    for (id, node) in lock.nodes.iter().filter(|entry| !entry.1.claims.is_empty()) {
         let name = format!("{}.md", emit::rule_slug(id));
         let rule = (id.as_str(), emit::render_claude_rule(id, node));
         let folded = name.to_lowercase();
-        if let Some((_, (other, _))) = rules.iter().find(|(n, _)| n.to_lowercase() == folded) {
+        if let Some(other) = rules
+            .iter()
+            .find_map(|entry| (entry.0.to_lowercase() == folded).then_some(entry.1.0))
+        {
             return Err(SteleError::input_msg(format!(
                 "node ids `{other}` and `{id}` both map to {CLAUDE_RULES_DIR}/{name}; rename one"
             )));
         }
-        rules.insert(name, rule);
+        rules.extend([(name, rule)]);
     }
     Ok(rules)
 }
@@ -373,44 +377,24 @@ fn render_claude_rules(lock: &Lock) -> Result<BTreeMap<String, (&str, String)>> 
 /// a node removed or left claim-free. Foreign files are never stale.
 fn stale_claude_rules(root: &Path, rules: &BTreeMap<String, (&str, String)>) -> BTreeSet<String> {
     let dir = root.join(CLAUDE_RULES_DIR);
-    std::fs::read_dir(&dir)
+    read_dir(&dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| {
             !rules.contains_key(name)
-                && std::fs::read_to_string(dir.join(name))
-                    .is_ok_and(|s| s.starts_with(emit::CLAUDE_RULE_MARKER))
+                && read_to_string(dir.join(name))
+                    .is_ok_and(|text| text.starts_with(emit::CLAUDE_RULE_MARKER))
         })
         .collect()
-}
-
-/// Guard one generated `.claude/rules/<name>` (§3.3) before emit's first write. When the
-/// target exists and does NOT open with [`emit::CLAUDE_RULE_MARKER`] it is a foreign file —
-/// refuse with an exit-2 input error naming it (never overwrite a team's rule); an absent or
-/// marker-carrying target may be (re)generated.
-fn refuse_foreign_rule(root: &Path, name: &str) -> Result<()> {
-    let path = root.join(CLAUDE_RULES_DIR).join(name);
-    // Bytes, not text: a non-UTF-8 rule is foreign, never mistaken for an absent one.
-    if let Ok(existing) = std::fs::read(&path)
-        && !existing.starts_with(emit::CLAUDE_RULE_MARKER.as_bytes())
-    {
-        return Err(SteleError::input(
-            format!("{CLAUDE_RULES_DIR}/{name}"),
-            1,
-            "refusing to overwrite a hand-authored .claude/rules file (no stele marker line); \
-             move it aside or delete it, then re-run stele emit --claude-rules",
-        ));
-    }
-    Ok(())
 }
 
 /// Byte-diff one on-disk generated file against its freshly-rendered content; a missing or
 /// divergent file is recorded for the `emit --check` failure list.
 fn check_file(root: &Path, dir: &str, name: &str, expected: &str, divergent: &mut Vec<String>) {
     let path = root.join(dir).join(name);
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(expected) {
+    if read_to_string(&path).ok().as_deref() != Some(expected) {
         divergent.push(format!("{dir}/{name}"));
     }
 }

@@ -12,9 +12,9 @@ use crate::assert::{self, Context};
 use crate::config::{self, AssertionClass};
 use crate::emit;
 use crate::lock::{self, Lock};
-use crate::model::{Graph, Result, SteleError};
+use crate::model::{Result, SteleError};
 use serde_json::json;
-use std::path::PathBuf;
+use std::{fs::create_dir_all, path::PathBuf, thread};
 
 /// The one-line stderr notice `build` prints on an unborn HEAD (§7 greenfield: `git
 /// init` → `stele init` → `stele build` with no commit yet). Every claim stamps
@@ -27,6 +27,10 @@ const UNBORN_HEAD_NOTICE: &str = "stele build: no commit yet (unborn HEAD) — e
 /// Any input error aborts before a single byte is written (§5.3 atomicity).
 /// `build` never reads `.stele/config.toml` — config tunes `check`/`emit`, not the
 /// graph (§3.4).
+#[expect(
+    clippy::single_call_fn,
+    reason = "verb entry dispatched once from the command table"
+)]
 pub(super) fn build(ws: &Workspace, _: &[&str]) -> Result<CommandOutput> {
     // Mutual exclusion (§3.5): a tracked shared graph coexisting with the undercover marker is
     // exit 2. Runs BEFORE `build_graph` and the lock write so no partial lock is ever left on
@@ -56,8 +60,8 @@ pub(super) fn build(ws: &Workspace, _: &[&str]) -> Result<CommandOutput> {
     let lock = Lock::from_graph(&graph);
     // Any input error has aborted above, so the lock lands whole or not at all (§5.3).
     let dir = ws.home.join(LOCK_DIR);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| SteleError::internal(format!("create {LOCK_DIR}: {e}")))?;
+    create_dir_all(&dir)
+        .map_err(|err| SteleError::internal(format!("create {LOCK_DIR}: {err}")))?;
     write_atomic(
         &dir.join(LOCK_FILE),
         &lock::to_canonical_string(&lock),
@@ -78,11 +82,38 @@ pub(super) fn build(ws: &Workspace, _: &[&str]) -> Result<CommandOutput> {
 /// never re-stamped (§4.5). The six assertion classes run over the rebuilt graph after
 /// the compare succeeds; `--run-commands` additionally executes each declared command
 /// (§4.6). A clean repo exits 0.
+#[expect(
+    clippy::single_call_fn,
+    reason = "verb entry dispatched once from the command table"
+)]
 pub(super) fn check(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
-    let only = parse_only(args)?;
+    // `check --only <class>` (§5.1): the value must name one of the six classes (§4), else an
+    // exit-2 bad-flag error (§5.3); absent `--only` runs every enabled class
+    let only = args
+        .iter()
+        .position(|arg| *arg == "--only")
+        .map(|index| {
+            args.get(index.saturating_add(1)).map_or_else(
+                || {
+                    Err(SteleError::input_msg(
+                        "--only requires a class argument \
+                         (referential|structural|exhaustiveness|budget|freshness|liveness)",
+                    ))
+                },
+                |name| {
+                    AssertionClass::parse(name).ok_or_else(|| {
+                        SteleError::input_msg(format!(
+                            "unknown --only class {name:?}; expected one of \
+                             referential|structural|exhaustiveness|budget|freshness|liveness"
+                        ))
+                    })
+                },
+            )
+        })
+        .transpose()?;
     if only.is_none_or(|class| class == AssertionClass::Budget) {
         // A warm-up only: a refused thread leaves the first count to load it.
-        let _ = std::thread::Builder::new().spawn(assert::tokenizer);
+        drop(thread::Builder::new().spawn(assert::tokenizer));
     }
     let freeze = args.contains(&FREEZE_FLAG);
     if freeze && args.len() > 2 {
@@ -153,13 +184,25 @@ pub(super) fn check(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
 
     let findings = assert::run(&ctx, only)?;
     let report_requested = args.contains(&REPORT_FLAG);
-    let allow = collect_allow_entries(&graph);
+    // every `allow` entry across the graph (§4.2) as (node id, edge target, reason), ordered by
+    // node id then declared order: the `check --report` payload
+    let mut allow: Vec<(String, String, String)> = graph
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            node.edges
+                .allow
+                .iter()
+                .map(|entry| (node.id.clone(), entry.edge.clone(), entry.reason.clone()))
+        })
+        .collect();
+    allow.sort_by(|left, right| left.0.cmp(&right.0));
     let data = if report_requested {
         json!({
             "nodes": graph.nodes.len(),
             "allow": allow
                 .iter()
-                .map(|(node, edge, reason)| json!({ "node": node, "edge": edge, "reason": reason }))
+                .map(|entry| json!({ "node": entry.0, "edge": entry.1, "reason": entry.2 }))
                 .collect::<Vec<_>>(),
         })
     } else {
@@ -169,35 +212,21 @@ pub(super) fn check(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
         data,
         summary: None,
         findings,
-        report: report_requested.then(|| render_allow_report(&allow)),
+        // the `check --report` human section (§4.2): one line per `allow` entry, reason
+        // verbatim, after a blank line; an empty set still prints the header
+        report: report_requested.then(|| {
+            let mut out = format!("\nallow entries ({}):\n", allow.len());
+            if allow.is_empty() {
+                out.push_str("  (none)\n");
+            }
+            out.extend(
+                allow.iter().map(|entry| {
+                    format!("  {} · {} · {}\n", entry.0, entry.1, emit::flat(&entry.2))
+                }),
+            );
+            out
+        }),
     })
-}
-
-/// Every `allow` entry across the graph (§4.2), as `(node id, edge target, reason)`,
-/// ordered by node id then declared order — the `check --report` payload.
-fn collect_allow_entries(graph: &Graph) -> Vec<(String, String, String)> {
-    let mut entries = Vec::new();
-    for node in &graph.nodes {
-        for allow in &node.edges.allow {
-            entries.push((node.id.clone(), allow.edge.clone(), allow.reason.clone()));
-        }
-    }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    entries
-}
-
-/// The `check --report` human section (§4.2): one line per `allow` entry, reason
-/// verbatim. A leading blank line separates it from any findings above; an empty set
-/// still prints the header so the governance surface is always visible.
-fn render_allow_report(entries: &[(String, String, String)]) -> String {
-    let mut out = format!("\nallow entries ({}):\n", entries.len());
-    if entries.is_empty() {
-        out.push_str("  (none)\n");
-    }
-    for (node, edge, reason) in entries {
-        out.push_str(&format!("  {node} · {edge} · {}\n", emit::flat(reason)));
-    }
-    out
 }
 
 /// `stele blame <node-id>/<slug>` (§5.1, §4.5): require a committed lock, rebuild the
@@ -207,6 +236,10 @@ fn render_allow_report(entries: &[(String, String, String)]) -> String {
 /// NOT byte-compare (staleness detection is `check`'s job, §5.3); it reads `verified`
 /// from that lock, the sole watermark carrier. Accepts an abbreviated node-id when
 /// unambiguous (§2.4).
+#[expect(
+    clippy::single_call_fn,
+    reason = "verb entry dispatched once from the command table"
+)]
 pub(super) fn blame(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
     let Some(address) = args.get(1) else {
         return Err(SteleError::input_msg("usage: stele blame <node-id>/<slug>"));
@@ -230,27 +263,6 @@ pub(super) fn blame(ws: &Workspace, args: &[&str]) -> Result<CommandOutput> {
     };
     let (summary, data) = assert::blame(&ctx, address)?;
     Ok(CommandOutput::new(data, Some(summary)))
-}
-
-/// Parse `check --only <class>` (§5.1): the value must name one of the six classes
-/// (§4), else it is an exit-2 bad-flag error (§5.3). Absent `--only` runs every
-/// enabled class.
-fn parse_only(args: &[&str]) -> Result<Option<AssertionClass>> {
-    let Some(index) = args.iter().position(|a| *a == "--only") else {
-        return Ok(None);
-    };
-    match args.get(index + 1) {
-        Some(name) => AssertionClass::parse(name).map(Some).ok_or_else(|| {
-            SteleError::input_msg(format!(
-                "unknown --only class {name:?}; expected one of \
-                 referential|structural|exhaustiveness|budget|freshness|liveness"
-            ))
-        }),
-        None => Err(SteleError::input_msg(
-            "--only requires a class argument \
-             (referential|structural|exhaustiveness|budget|freshness|liveness)",
-        )),
-    }
 }
 
 /// The directory the budget class (§4.4) resolves each node's `source` path against for

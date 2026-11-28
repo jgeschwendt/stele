@@ -5,8 +5,6 @@
 //! undeclared), and exercises baselining over a real git repo (the `tests/common`
 //! harness). The freeze file is a canonical, sorted, byte-stable artifact.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

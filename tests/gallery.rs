@@ -5,8 +5,6 @@
 //! must produce. Ignored until their phase lands (plan Phase D); the ignore reason names
 //! the phase that un-ignores them.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

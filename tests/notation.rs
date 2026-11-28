@@ -3,8 +3,6 @@
 //! a comment glyph that does not match is prose, an authored FIELD that does not match
 //! is exit 2, and a referenced landmark that no comment declares fails referentially.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

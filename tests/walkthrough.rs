@@ -3,8 +3,6 @@
 //! AGENTS.md files init must leave byte-identical (idempotent, non-destructive). Ignored
 //! until the CLI + init land (plan Phase E).
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

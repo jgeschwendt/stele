@@ -5,8 +5,6 @@
 //! probes 1–7 and 10 as integration tests. Probes 8–9 (the full adoption walkthrough)
 //! live in `tests/walkthrough.rs`.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common;

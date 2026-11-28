@@ -8,8 +8,6 @@
 //! this repo's own sources (Phase 4), and a literal followed by a space is exactly what it
 //! rewrites. Every fixture builds them from the constants below.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common;

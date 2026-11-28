@@ -5,8 +5,6 @@
 //! common-dir exclude block, and `init --undercover` never `git add`s. The broader matrix
 //! (grove worktrees, emit/serve, per-worktree freshness) lands in Phase 5.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common;

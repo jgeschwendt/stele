@@ -5,8 +5,6 @@
 //! carries its own node, a landmark, and a boundary-crossing import, then prove all of it
 //! vanishes when ignored and returns when un-ignored.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

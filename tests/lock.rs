@@ -2,8 +2,6 @@
 //! serialize→parse→serialize round-trip fixpoint over adversarial strings, and
 //! the canonical key order on a real acme build.
 
-mod common;
-
 #[cfg(test)]
 mod tests {
     use crate::common::Fixture;

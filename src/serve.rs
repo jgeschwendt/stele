@@ -20,8 +20,8 @@ use crate::assert::ALL_CLASSES;
 use crate::cli::{self, Mode, VerbRender, Workspace};
 use crate::config::AssertionClass;
 use crate::model::ExitCode;
-use serde_json::{Value, json};
-use std::io::{BufRead as _, Write as _};
+use serde_json::{Map, Value, json};
+use std::io::{BufRead as _, Write as _, stdin, stdout};
 use std::path::Path;
 
 /// Protocol versions this server will echo back verbatim when a client requests one of
@@ -47,21 +47,32 @@ type Outcome = Result<Value, (i64, String)>;
 
 /// `stele serve` (§5.2): the blocking MCP stdio loop. stdin EOF is graceful shutdown
 /// (§lifecycle); a stdio error exits internal.
+#[inline]
 #[must_use]
 pub fn run(root: &Path, args: &[String]) -> i32 {
-    if args.iter().any(|a| a == "--json") {
+    #[expect(
+        clippy::as_conversions,
+        reason = "ExitCode discriminants are the process exit codes (SPEC §5.3)"
+    )]
+    let (input, internal) = (ExitCode::Input as i32, ExitCode::Internal as i32);
+    if args.iter().any(|arg| arg == "--json") {
         eprintln!(
             "stele serve: --json is not valid for serve — it speaks MCP JSON-RPC on stdout, \
              not the --json envelope"
         );
-        return ExitCode::Input as i32;
+        return input;
     }
     // Queries read the graph home (§3.5) but scan the work tree's VCS-tracked files (§2.4),
     // so a non-repo cwd can never answer one.
     let workspace = cli::resolve_workspace(root);
     if let Err(error) = cli::ensure_git_repo(&workspace.work) {
         eprintln!("{error}");
-        return error.exit as i32;
+        #[expect(
+            clippy::as_conversions,
+            reason = "ExitCode discriminants are the process exit codes (SPEC §5.3)"
+        )]
+        let code = error.exit as i32;
+        return code;
     }
     if workspace.mode == Mode::Undercover {
         eprintln!(
@@ -70,18 +81,18 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         );
     }
     eprintln!("stele serve: MCP stdio server ready (protocol {LATEST_PROTOCOL_VERSION})");
-    let mut stdout = std::io::stdout();
-    for frame in std::io::stdin().lock().split(b'\n') {
+    let mut out = stdout();
+    for frame in stdin().lock().split(b'\n') {
         // Compact serialization has no embedded newlines (transport requirement); the
         // trailing `\n` is the message delimiter. A non-UTF-8 frame is no JSON text: it
         // decodes to an unparsable stand-in (a parse error), never a stdio error.
         let written = frame.and_then(|frame| {
             let line = String::from_utf8(frame).unwrap_or_else(|_| "\u{fffd}".into());
-            handle_message(&workspace, line.trim()).map_or(Ok(()), |r| writeln!(stdout, "{r}"))
+            handle_message(&workspace, line.trim()).map_or(Ok(()), |reply| writeln!(out, "{reply}"))
         });
-        if let Err(e) = written {
-            eprintln!("stele serve: stdio error: {e}");
-            return ExitCode::Internal as i32;
+        if let Err(err) = written {
+            eprintln!("stele serve: stdio error: {err}");
+            return internal;
         }
     }
     0
@@ -89,6 +100,10 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
 
 /// Parse and dispatch one JSON-RPC line: the response for a request, `None` when no reply
 /// is owed (blank line, notification). Malformed input is an error response, never a crash.
+#[expect(
+    clippy::single_call_fn,
+    reason = "per-frame request handler of the stdio loop, not a once-per-run step"
+)]
 fn handle_message(ws: &Workspace, text: &str) -> Option<Value> {
     let (id, outcome): (Value, Outcome) = match serde_json::from_str::<Value>(text) {
         Err(_) if text.is_empty() => return None,
@@ -103,7 +118,7 @@ fn handle_message(ws: &Workspace, text: &str) -> Option<Value> {
         // Absent `id`: treated as a notification and never answered, even on error.
         Ok(msg) => (
             msg.get("id")?.clone(),
-            match msg["method"].as_str() {
+            match msg.get("method").and_then(Value::as_str) {
                 None => Err((INVALID_REQUEST, "Invalid Request: missing method".into())),
                 Some("initialize") => Ok(initialize_result(msg.get("params"))),
                 Some("ping") => Ok(json!({})),
@@ -124,10 +139,14 @@ fn handle_message(ws: &Workspace, text: &str) -> Option<Value> {
 /// The `initialize` result (§lifecycle): negotiate the protocol version — echo the
 /// client's when supported, else advertise the latest — and declare the `tools`
 /// capability plus server identity. Tools are static, so `listChanged` is not declared.
+#[expect(
+    clippy::single_call_fn,
+    reason = "dispatched only for an `initialize` request, a lazy match arm"
+)]
 fn initialize_result(params: Option<&Value>) -> Value {
     let version = params
-        .and_then(|p| p["protocolVersion"].as_str())
-        .filter(|v| SUPPORTED_PROTOCOL_VERSIONS.contains(v))
+        .and_then(|given| given["protocolVersion"].as_str())
+        .filter(|asked| SUPPORTED_PROTOCOL_VERSIONS.contains(asked))
         .unwrap_or(LATEST_PROTOCOL_VERSION);
     json!({
         "protocolVersion": version,
@@ -233,38 +252,50 @@ fn tool_definitions() -> Value {
 
 /// Handle `tools/call` (§server/tools). Bad params or an unknown tool is a JSON-RPC
 /// protocol error (§Error Handling); a verb failure is an `isError` result.
+#[expect(
+    clippy::single_call_fn,
+    reason = "dispatched only for a `tools/call` request, a lazy match arm"
+)]
 fn tools_call(ws: &Workspace, params: Option<&Value>) -> Outcome {
-    let params = params.ok_or((
-        INVALID_PARAMS,
-        "Invalid params: tools/call requires params".into(),
-    ))?;
-    let name = params["name"].as_str().ok_or((
-        INVALID_PARAMS,
-        "Invalid params: tools/call requires a tool name".into(),
-    ))?;
-    let empty = serde_json::Map::new();
-    let arguments = match params.get("arguments") {
-        None | Some(Value::Null) => &empty,
-        Some(Value::Object(arguments)) => arguments,
-        Some(_) => {
-            let why = "Invalid params: tools/call arguments must be an object";
-            return Err((INVALID_PARAMS, why.into()));
-        }
-    };
+    let params = params.ok_or_else(|| {
+        (
+            INVALID_PARAMS,
+            "Invalid params: tools/call requires params".into(),
+        )
+    })?;
+    let name = params["name"].as_str().ok_or_else(|| {
+        (
+            INVALID_PARAMS,
+            "Invalid params: tools/call requires a tool name".into(),
+        )
+    })?;
+    let empty = Map::new();
+    let arguments = params
+        .get("arguments")
+        .filter(|given| !given.is_null())
+        .map_or(Some(&empty), Value::as_object)
+        .ok_or_else(|| {
+            (
+                INVALID_PARAMS,
+                "Invalid params: tools/call arguments must be an object".into(),
+            )
+        })?;
     let argv = argv_for_tool(name, arguments)
         .ok_or_else(|| (INVALID_PARAMS, format!("Unknown tool: {name}")))?;
+    #[expect(
+        clippy::as_conversions,
+        reason = "ExitCode discriminants are the process exit codes (SPEC §5.3)"
+    )]
+    let input = ExitCode::Input as i32;
     let VerbRender { exit, mut text } = match argv {
         Ok(argv) => cli::serve_render(ws, &argv.iter().map(String::as_str).collect::<Vec<_>>()),
-        Err(text) => VerbRender {
-            exit: ExitCode::Input as i32,
-            text,
-        },
+        Err(text) => VerbRender { exit: input, text },
     };
     // §5.3 input/internal errors (e.g. a missing lock) are `isError` results carrying the
     // CLI's message (§5.2); check otherwise gets its exit appended — clean runs print nothing.
-    let is_error = exit >= ExitCode::Input as i32;
+    let is_error = exit >= input;
     if name == "check" && !is_error {
-        text.push_str(&format!("exit: {exit}"));
+        text = format!("{text}exit: {exit}");
     }
     Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
 }
@@ -275,15 +306,16 @@ fn tools_call(ws: &Workspace, params: Option<&Value>) -> Outcome {
 /// validate tool inputs) — an undeclared key, a wrong JSON type or an integer below its
 /// `minimum` is `Err` naming it, a tool-error result; a missing required
 /// arg is left to the verb's own usage check. `None` only for an unknown tool name.
-fn argv_for_tool(
-    name: &str,
-    args: &serde_json::Map<String, Value>,
-) -> Option<Result<Vec<String>, String>> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "reached only through a `tools/call` request, a lazy step of tools_call"
+)]
+fn argv_for_tool(name: &str, given: &Map<String, Value>) -> Option<Result<Vec<String>, String>> {
     let tools = tool_definitions();
-    let schema = &tools.as_array()?.iter().find(|t| t["name"] == name)?["inputSchema"];
-    let empty = serde_json::Map::new();
+    let schema = &tools.as_array()?.iter().find(|tool| tool["name"] == name)?["inputSchema"];
+    let empty = Map::new();
     let props = schema["properties"].as_object().unwrap_or(&empty);
-    for (key, value) in args {
+    for (key, value) in given {
         let Some(prop) = props.get(key) else {
             return Some(Err(format!("{name}: unknown argument `{key}`")));
         };
@@ -309,17 +341,19 @@ fn argv_for_tool(
     argv.extend(
         required
             .iter()
-            .filter_map(|k| Some(args.get(k.as_str()?)?.as_str()?.into())),
+            .filter_map(|key| Some(given.get(key.as_str()?)?.as_str()?.into())),
     );
-    for (key, value) in args.iter().filter(|(k, _)| !required.contains(&json!(k))) {
+    for (key, value) in given
+        .iter()
+        .filter(|pair| !required.contains(&json!(pair.0)))
+    {
         let flag = format!("--{}", key.replace('_', "-"));
-        match value {
-            Value::String(s) => argv.extend([flag, s.clone()]),
-            Value::Bool(on) => argv.extend(on.then_some(flag)),
-            number => argv.extend([
-                flag,
-                (number.as_f64().unwrap_or_default() as i64).to_string(),
-            ]),
+        if let Some(text) = value.as_str() {
+            argv.extend([flag, text.to_owned()]);
+        } else if let Some(on) = value.as_bool() {
+            argv.extend(on.then_some(flag));
+        } else {
+            argv.extend([flag, value.as_f64().unwrap_or_default().to_string()]);
         }
     }
     Some(Ok(argv))

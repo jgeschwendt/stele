@@ -19,10 +19,56 @@
 
 use crate::anchors::walk;
 use crate::model::{ImportRef, Result, SteleError, Territory, read_text};
+use crate::par::par_map;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use tree_sitter::{Language, Node, Parser, Tree};
+use tree_sitter::{Language, Node, Parser};
+
+/// A walker's `(key, 0-based row)` output, the input [`file_refs`] resolves.
+type Keys = Vec<(String, usize)>;
+
+/// A tracked `Cargo.toml`'s `[package]` name (§9).
+#[derive(Deserialize)]
+struct CargoPackage {
+    name: String,
+}
+
+/// A tracked `Cargo.toml`'s `[package]` (§9). Unknown fields are ignored.
+#[derive(Deserialize)]
+struct CargoToml {
+    package: Option<CargoPackage>,
+}
+
+/// The tracked-file view every extractor reads: repo root, the sorted POSIX path
+/// list, and a membership set for O(1) resolution probes.
+struct Ctx<'root> {
+    files: Vec<String>,
+    root: &'root Path,
+    tracked: HashSet<String>,
+}
+
+/// Elixir extraction (§9): a module reference — an `alias` node anywhere in the
+/// tree, covering `alias`/`import`/`use`/`require` directive targets and every
+/// fully-qualified call receiver — resolves against the project's
+/// `defmodule`-name → file map. `def`/`defmodule` are macro calls, so this is
+/// tree-sitter over `call`/`alias` nodes, not a definition-kind scan.
+struct Elixir;
+
+/// The result of import extraction (§2.3/§4.2).
+///
+/// The per-node de-duplicated target ids that feed `extracted.imports` in the lock, plus
+/// the per-edge reference occurrences the structural class (§4.2) prints as violation
+/// locations. The occurrences are in-memory only — the lock never carries them.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Extraction {
+    /// Each `(from node id, to node id)` cross-node edge → its contributing
+    /// reference occurrences, sorted and de-duplicated.
+    pub edges: BTreeMap<(String, String), Vec<ImportRef>>,
+    /// Each node id → the sorted, de-duplicated ids of the OTHER nodes it imports.
+    pub per_node: BTreeMap<String, Vec<String>>,
+}
 
 /// A raw reference: the importing file drew a dependency on the defining file,
 /// both repo-root-relative POSIX paths, plus the 1-based line the reference sits on
@@ -30,50 +76,58 @@ use tree_sitter::{Language, Node, Parser, Tree};
 /// happens in the driver.
 struct FileRef {
     from: String,
-    to: String,
     line: usize,
     text: String,
+    to: String,
 }
+
+/// A workspace package: its declared name, its directory, and its resolved main
+/// file (when `package.json` names one that a probe binds to a tracked file).
+struct Package {
+    dir: String,
+    main: Option<String>,
+    name: String,
+}
+
+/// A tracked `package.json` `name` field and its resolved main file (§9 workspace
+/// map). Unknown fields are ignored — only `name`/`main` steer resolution.
+#[derive(Deserialize)]
+struct PackageJson {
+    main: Option<String>,
+    name: Option<String>,
+}
+
+/// Python extraction (§9): a dotted module from an `import a.b.c` or
+/// `from a.b import x` resolves against the tracked-file map (`a/b/c.py` →
+/// `a.b.c`, `a/b/__init__.py` → `a.b`). Relative imports (`from . import x`) carry
+/// no dotted module and are left to `allow:`.
+struct Python;
+
+/// Rust extraction (§9): the head segment of a `use` path or an `extern crate`
+/// name is resolved against the workspace-member map (tracked `Cargo.toml`
+/// `[package].name`, hyphens folded to underscores to match the code identifier).
+/// `crate`/`self`/`super` are intra-crate and never cross a node boundary.
+struct RustLang;
+
+/// TS/JS extraction (§9): `import`/`export … from` sources and string-literal
+/// `require(…)`/dynamic `import(…)` calls and TS `import x = require(…)` are resolved
+/// either by relative path-probing (`./x`, `../x` against `.ts/.tsx/.js/.jsx/.cjs/.mjs/
+/// .mts/.cts` and `index.*`, a `NodeNext` `./y.js` also naming `y.ts`) or, for a bare
+/// specifier, against the workspace package-name map built from tracked `package.json`
+/// `name` fields.
+struct TsJs;
 
 /// One language's extraction: tracked sources of its kind → raw file→file
 /// references. Registry dispatch is by file extension, internal to each impl.
 trait Extractor {
     /// Every `(importing_file, defining_file)` reference this language contributes,
     /// resolved to tracked files (unresolvable references dropped, §4.2).
-    fn extract(&self, ctx: &Ctx) -> Result<Vec<FileRef>>;
+    fn extract(&self, ctx: &Ctx<'_>) -> Result<Vec<FileRef>>;
 }
 
-/// The tracked-file view every extractor reads: repo root, the sorted POSIX path
-/// list, and a membership set for O(1) resolution probes.
-struct Ctx<'a> {
-    root: &'a Path,
-    files: Vec<String>,
-    tracked: HashSet<String>,
-}
-
-impl<'a> Ctx<'a> {
-    fn new(root: &'a Path, tracked: &[PathBuf]) -> Self {
-        let files: Vec<String> = tracked.iter().map(|p| posix(p)).collect();
-        let set = files.iter().cloned().collect();
-        Self {
-            root,
-            files,
-            tracked: set,
-        }
-    }
-
-    /// Tracked files whose lowercased extension is one of `exts` (no dot), in the
-    /// sorted order `tracked` arrived — deterministic iteration for every build.
-    fn with_ext<'b>(&'b self, exts: &'b [&'b str]) -> impl Iterator<Item = &'b String> {
-        self.files
-            .iter()
-            .filter(move |f| ext_of(f).is_some_and(|e| exts.contains(&e.as_str())))
-    }
-
-    /// Tracked files whose basename equals `name` (e.g. `Cargo.toml`,
-    /// `package.json`), sorted.
-    fn with_name<'b>(&'b self, name: &'b str) -> impl Iterator<Item = &'b String> {
-        self.files.iter().filter(move |f| basename(f) == name)
+impl Ctx<'_> {
+    fn is_tracked(&self, rel: &str) -> bool {
+        self.tracked.contains(rel)
     }
 
     /// Read a tracked source (lossy UTF-8), or `None` when binary or untracked
@@ -82,35 +136,149 @@ impl<'a> Ctx<'a> {
         read_text(&self.root.join(rel), rel)
     }
 
-    fn is_tracked(&self, rel: &str) -> bool {
-        self.tracked.contains(rel)
+    /// Tracked files whose lowercased extension is one of `exts` (no dot), in the
+    /// sorted order `tracked` arrived — deterministic iteration for every build.
+    fn with_ext<'ctx>(&'ctx self, exts: &'ctx [&'ctx str]) -> impl Iterator<Item = &'ctx String> {
+        self.files
+            .iter()
+            .filter(move |file| ext_of(file).is_some_and(|ext| exts.contains(&ext.as_str())))
+    }
+
+    /// Tracked files whose basename equals `name` (e.g. `Cargo.toml`,
+    /// `package.json`), sorted.
+    fn with_name<'ctx>(&'ctx self, name: &'ctx str) -> impl Iterator<Item = &'ctx String> {
+        self.files.iter().filter(move |file| basename(file) == name)
     }
 }
 
-/// The result of import extraction (§2.3/§4.2): the per-node de-duplicated target
-/// ids that feed `extracted.imports` in the lock, plus the per-edge reference
-/// occurrences the structural class (§4.2) prints as violation locations. The
-/// occurrences are in-memory only — the lock never carries them.
-pub struct Extraction {
-    /// Each node id → the sorted, de-duplicated ids of the OTHER nodes it imports.
-    pub per_node: BTreeMap<String, Vec<String>>,
-    /// Each `(from node id, to node id)` cross-node edge → its contributing
-    /// reference occurrences, sorted and de-duplicated.
-    pub edges: BTreeMap<(String, String), Vec<ImportRef>>,
+impl Extractor for Elixir {
+    fn extract(&self, ctx: &Ctx<'_>) -> Result<Vec<FileRef>> {
+        const EXTS: [&str; 2] = ["ex", "exs"];
+        let elixir = |_: &str| tree_sitter_elixir::LANGUAGE.into();
+        // First pass: the module→file map from each `defmodule`. First declarer wins
+        // (files arrive sorted), so the later ones are inserted first and overwritten.
+        // Second pass: resolve every module reference against it.
+        let modules: BTreeMap<String, String> =
+            file_refs(ctx, &EXTS, elixir, collect_defmodules, &|_, name| {
+                Some(name.into())
+            })?
+            .into_iter()
+            .rev()
+            .map(|def| (def.to, def.from))
+            .collect();
+        file_refs(ctx, &EXTS, elixir, collect_module_refs, &|_, alias| {
+            modules.get(alias).cloned()
+        })
+    }
 }
 
-/// Extract `imports` per node (§2.2): each node id → the sorted, de-duplicated ids
-/// of the OTHER nodes it imports across a territory boundary (§4.2), plus the
+impl Extractor for Python {
+    fn extract(&self, ctx: &Ctx<'_>) -> Result<Vec<FileRef>> {
+        // Dotted module → the tracked file that defines it (first declarer wins, so the
+        // later ones are inserted first and overwritten).
+        let modules: BTreeMap<String, String> = ctx
+            .with_ext(&["py"])
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|file| (python_module_name(file), file.clone()))
+            .collect();
+
+        let python = |_: &str| tree_sitter_python::LANGUAGE.into();
+        file_refs(
+            ctx,
+            &["py"],
+            python,
+            collect_python_modules,
+            &|_, module| modules.get(module).cloned(),
+        )
+    }
+}
+
+impl Extractor for RustLang {
+    fn extract(&self, ctx: &Ctx<'_>) -> Result<Vec<FileRef>> {
+        // Crate identifier (underscored) → the member directory that defines it.
+        let mut declared = Vec::new();
+        for file in ctx.with_name("Cargo.toml") {
+            let Some(src) = ctx.read(file)? else {
+                continue;
+            };
+            if let Ok(CargoToml {
+                package: Some(package),
+            }) = toml::from_str::<CargoToml>(&src)
+            {
+                declared.push((package.name.replace('-', "_"), parent_dir(file).to_owned()));
+            }
+        }
+        // first declarer wins, so the later ones are inserted first and overwritten
+        let crates: BTreeMap<String, String> = declared.into_iter().rev().collect();
+
+        let rust = |_: &str| tree_sitter_rust::LANGUAGE.into();
+        file_refs(ctx, &["rs"], rust, collect_rust_crate_heads, &|_, head| {
+            crates.get(head).cloned()
+        })
+    }
+}
+
+impl Extractor for TsJs {
+    fn extract(&self, ctx: &Ctx<'_>) -> Result<Vec<FileRef>> {
+        const EXTS: [&str; 8] = ["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"];
+        // the workspace package map from every tracked `package.json` (§9): a package
+        // with no `name` is skipped; `main` is kept only when it path-probes to a
+        // tracked file
+        let mut packages = Vec::new();
+        for file in ctx.with_name("package.json") {
+            let Some(src) = ctx.read(file)? else {
+                continue;
+            };
+            let Ok(parsed) =
+                serde_json::from_str::<PackageJson>(src.trim_start_matches('\u{feff}'))
+            else {
+                continue;
+            };
+            let Some(name) = parsed.name else {
+                continue;
+            };
+            let dir = parent_dir(file).to_owned();
+            let main = parsed
+                .main
+                .and_then(|entry| probe_ts(ctx, &join(&dir, &entry)));
+            packages.push(Package { dir, main, name });
+        }
+
+        file_refs(
+            ctx,
+            &EXTS,
+            ts_language,
+            collect_ts_sources,
+            &|file, source| resolve_ts(ctx, file, source, &packages),
+        )
+    }
+}
+
+/// Extract `imports` per node (§2.2) across a territory boundary (§4.2).
+///
+/// Each node id → the sorted, de-duplicated ids of the OTHER nodes it imports, plus the
 /// per-edge reference occurrences (§4.2 structural locations). Runs on both `build`
 /// and `check`, and only `per_node` reaches the lock, so the lock byte-matches on
 /// both paths. A reference whose endpoints share an owner, or whose target resolves
 /// outside every node's territory, is dropped.
+#[inline]
 pub fn extract_imports(
     root: &Path,
     tracked: &[PathBuf],
     territory: &Territory,
 ) -> Result<Extraction> {
-    let ctx = Ctx::new(root, tracked);
+    // a repo-root-relative path as a POSIX string (forward slashes on every platform)
+    let files: Vec<String> = tracked
+        .iter()
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let ctx = Ctx {
+        tracked: files.iter().cloned().collect(),
+        files,
+        root,
+    };
     let extractors: [&dyn Extractor; 4] = [&Elixir, &TsJs, &RustLang, &Python];
     let mut per_node: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut edges: BTreeMap<(String, String), BTreeSet<ImportRef>> = BTreeMap::new();
@@ -124,74 +292,55 @@ pub fn extract_imports(
             };
             if from != to {
                 let (from, to) = (from.to_owned(), to.to_owned());
-                per_node.entry(from.clone()).or_default().insert(to.clone());
-                edges.entry((from, to)).or_default().insert(ImportRef {
+                per_node
+                    .entry(from.clone())
+                    .or_default()
+                    .extend([to.clone()]);
+                edges.entry((from, to)).or_default().extend([ImportRef {
                     file: reference.from,
                     line: reference.line,
                     text: reference.text,
-                });
+                }]);
             }
         }
     }
     Ok(Extraction {
-        per_node: per_node
-            .into_iter()
-            .map(|(id, imports)| (id, imports.into_iter().collect()))
-            .collect(),
         edges: edges
             .into_iter()
             .map(|(edge, occurrences)| (edge, occurrences.into_iter().collect()))
+            .collect(),
+        per_node: per_node
+            .into_iter()
+            .map(|(id, imports)| (id, imports.into_iter().collect()))
             .collect(),
     })
 }
 
 // ─── Elixir ───────────────────────────────────────────────────────────────────
 
-/// Elixir extraction (§9): a module reference — an `alias` node anywhere in the
-/// tree, covering `alias`/`import`/`use`/`require` directive targets and every
-/// fully-qualified call receiver — resolves against the project's
-/// `defmodule`-name → file map. `def`/`defmodule` are macro calls, so this is
-/// tree-sitter over `call`/`alias` nodes, not a definition-kind scan.
-struct Elixir;
-
-impl Extractor for Elixir {
-    fn extract(&self, ctx: &Ctx) -> Result<Vec<FileRef>> {
-        const EXTS: [&str; 2] = ["ex", "exs"];
-        fn elixir(_: &str) -> Language {
-            tree_sitter_elixir::LANGUAGE.into()
-        }
-        fn defs(root: Node, src: &[u8], out: &mut Keys) {
-            collect_defmodules(root, src, &mut |name| out.push((name, 0)));
-        }
-        // First pass: the module→file map from each `defmodule`. First declarer wins
-        // (files arrive sorted). Second pass: resolve every module reference against it.
-        let mut modules: BTreeMap<String, String> = BTreeMap::new();
-        for def in file_refs(ctx, &EXTS, elixir, defs, &|_, name| Some(name.into()))? {
-            modules.entry(def.to).or_insert(def.from);
-        }
-        file_refs(ctx, &EXTS, elixir, collect_module_refs, &|_, alias| {
-            modules.get(alias).cloned()
-        })
-    }
-}
-
-/// Invoke `sink` with the full module name of every `defmodule NAME do` in the tree — a
-/// `call` led by the identifier `defmodule` whose first argument is an `alias` — in one
+/// Collect the full module name of every `defmodule NAME do` in the tree, paired with row 0.
+///
+/// A `call` led by the identifier `defmodule` whose first argument is an `alias` — in one
 /// top-down walk carrying each enclosing module's name down: a `defmodule Inner` nested in
 /// `defmodule Outer` declares `Outer.Inner`, as Elixir names it. A `defmodule` named by
 /// anything but a plain alias (`__MODULE__.X`) or a `quote` block hides that name, so
 /// nothing below either declares a guessed one.
-fn collect_defmodules(root: Node, src: &[u8], sink: &mut impl FnMut(String)) {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the Elixir extractor's collect callback, handed to file_refs"
+)]
+fn collect_defmodules(root: Node<'_>, src: &[u8], out: &mut Keys) {
     let mut scope: Vec<(u32, String)> = Vec::new();
     walk(root, |node, depth| {
-        while scope.last().is_some_and(|(at, _)| *at >= depth) {
-            scope.pop();
-        }
+        scope.retain(|entry| entry.0 < depth);
         if node.kind() != "call" {
             return true;
         }
-        let child = |kind| node.children(&mut node.walk()).find(|c| c.kind() == kind);
-        match child("identifier").and_then(|c| c.utf8_text(src).ok()) {
+        let child = |kind| {
+            node.children(&mut node.walk())
+                .find(|cand| cand.kind() == kind)
+        };
+        match child("identifier").and_then(|ident| ident.utf8_text(src).ok()) {
             Some("quote") => false,
             Some("defmodule") => {
                 let Some(name) = child("arguments")
@@ -201,11 +350,10 @@ fn collect_defmodules(root: Node, src: &[u8], sink: &mut impl FnMut(String)) {
                 else {
                     return false;
                 };
-                let name = match scope.last() {
-                    Some((_, outer)) => format!("{outer}.{name}"),
-                    None => name.to_owned(),
-                };
-                sink(name.clone());
+                let name = scope
+                    .last()
+                    .map_or_else(|| name.to_owned(), |outer| format!("{}.{name}", outer.1));
+                out.push((name.clone(), 0));
                 scope.push((depth, name));
                 true
             }
@@ -216,90 +364,40 @@ fn collect_defmodules(root: Node, src: &[u8], sink: &mut impl FnMut(String)) {
 
 // ─── TypeScript / JavaScript ──────────────────────────────────────────────────
 
-/// TS/JS extraction (§9): `import`/`export … from` sources and string-literal
-/// `require(…)`/dynamic `import(…)` calls and TS `import x = require(…)` are resolved
-/// either by relative path-probing (`./x`, `../x` against `.ts/.tsx/.js/.jsx/.cjs/.mjs/
-/// .mts/.cts` and `index.*`, a `NodeNext` `./y.js` also naming `y.ts`) or, for a bare
-/// specifier, against the workspace package-name map built from tracked `package.json`
-/// `name` fields.
-struct TsJs;
-
-/// A tracked `package.json` `name` field and its resolved main file (§9 workspace
-/// map). Unknown fields are ignored — only `name`/`main` steer resolution.
-#[derive(Deserialize)]
-struct PackageJson {
-    main: Option<String>,
-    name: Option<String>,
-}
-
-/// A workspace package: its declared name, its directory, and its resolved main
-/// file (when `package.json` names one that a probe binds to a tracked file).
-struct Package {
-    dir: String,
-    main: Option<String>,
-    name: String,
-}
-
-impl Extractor for TsJs {
-    fn extract(&self, ctx: &Ctx) -> Result<Vec<FileRef>> {
-        const EXTS: [&str; 8] = ["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"];
-        let packages = workspace_packages(ctx)?;
-
-        file_refs(
-            ctx,
-            &EXTS,
-            ts_language,
-            collect_ts_sources,
-            &|file, source| resolve_ts(ctx, file, source, &packages),
-        )
-    }
-}
-
-/// Build the workspace package map from every tracked `package.json` (§9). A
-/// package with no `name` is skipped; `main` is kept only when it path-probes to
-/// a tracked file.
-fn workspace_packages(ctx: &Ctx) -> Result<Vec<Package>> {
-    let mut packages = Vec::new();
-    for file in ctx.with_name("package.json") {
-        let Some(src) = ctx.read(file)? else {
-            continue;
-        };
-        let Ok(parsed) = serde_json::from_str::<PackageJson>(src.trim_start_matches('\u{feff}'))
-        else {
-            continue;
-        };
-        let Some(name) = parsed.name else {
-            continue;
-        };
-        let dir = parent_dir(file).to_owned();
-        let main = parsed.main.and_then(|m| probe_ts(ctx, &join(&dir, &m)));
-        packages.push(Package { dir, main, name });
-    }
-    Ok(packages)
-}
-
 /// Collect every module specifier paired with its 0-based line: the `string` source
 /// of an `import`/`export … from` statement or a TS `import x = require(…)`, and the
 /// first string argument of a `require(…)` or dynamic `import(…)` call.
-fn collect_ts_sources(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the TS/JS extractor's collect callback, handed to file_refs"
+)]
+fn collect_ts_sources(root: Node<'_>, src: &[u8], out: &mut Keys) {
     walk(root, |node, _| {
+        let row = node.start_position().row;
         match node.kind() {
             "export_statement" | "import_statement" => {
-                if let Some(source) = string_child(node, src) {
-                    out.push((source, node.start_position().row));
-                }
+                // the first `string` child's literal value (a direct `from "…"` source)
+                let mut cursor = node.walk();
+                let string = node
+                    .children(&mut cursor)
+                    .find(|kid| kid.kind() == "string");
+                out.extend(
+                    string
+                        .and_then(|literal| string_text(literal, src))
+                        .map(|source| (source, row)),
+                );
             }
             "import_require_clause" => {
                 let source = node.child_by_field_name("source");
                 out.extend(
                     source
-                        .and_then(|s| string_text(s, src))
-                        .map(|s| (s, node.start_position().row)),
+                        .and_then(|literal| string_text(literal, src))
+                        .map(|text| (text, row)),
                 );
             }
             "call_expression" => {
                 if let Some(source) = call_source(node, src) {
-                    out.push((source, node.start_position().row));
+                    out.push((source, row));
                 }
             }
             _ => {}
@@ -310,7 +408,11 @@ fn collect_ts_sources(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
 
 /// The string-literal specifier of a `require("…")` or dynamic `import("…")` call, or
 /// `None` for any other call or a computed specifier.
-fn call_source(call: Node, src: &[u8]) -> Option<String> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "per call_expression node inside the collect_ts_sources walk, a lazy step"
+)]
+fn call_source(call: Node<'_>, src: &[u8]) -> Option<String> {
     let function = call.child_by_field_name("function")?;
     if !matches!(
         (function.kind(), function.utf8_text(src).ok()),
@@ -320,33 +422,32 @@ fn call_source(call: Node, src: &[u8]) -> Option<String> {
     }
     let args = call.child_by_field_name("arguments")?;
     let mut cursor = args.walk();
-    let string = args.children(&mut cursor).find(|c| c.kind() == "string")?;
-    string_text(string, src)
-}
-
-/// The first `string` child's literal value (a direct `from "…"` source).
-fn string_child(node: Node, src: &[u8]) -> Option<String> {
-    let mut cursor = node.walk();
-    let string = node.children(&mut cursor).find(|c| c.kind() == "string")?;
+    let string = args
+        .children(&mut cursor)
+        .find(|kid| kid.kind() == "string")?;
     string_text(string, src)
 }
 
 /// A `string` node's value: its `string_fragment` text, or the empty string when
 /// the literal has no fragment (`""`).
-fn string_text(string: Node, src: &[u8]) -> Option<String> {
+fn string_text(string: Node<'_>, src: &[u8]) -> Option<String> {
     let mut cursor = string.walk();
-    match string
+    string
         .children(&mut cursor)
-        .find(|c| c.kind() == "string_fragment")
-    {
-        Some(fragment) => fragment.utf8_text(src).ok().map(str::to_owned),
-        None => Some(String::new()),
-    }
+        .find(|kid| kid.kind() == "string_fragment")
+        .map_or_else(
+            || Some(String::new()),
+            |fragment| fragment.utf8_text(src).ok().map(str::to_owned),
+        )
 }
 
 /// Resolve a TS/JS specifier to a tracked file (§9), or `None` when it is external
 /// (a bare specifier naming no workspace package) or unresolvable.
-fn resolve_ts(ctx: &Ctx, from: &str, source: &str, packages: &[Package]) -> Option<String> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the TS/JS resolve callback, run lazily per reference"
+)]
+fn resolve_ts(ctx: &Ctx<'_>, from: &str, source: &str, packages: &[Package]) -> Option<String> {
     if source.starts_with('.') {
         return probe_ts(ctx, &join(parent_dir(from), source));
     }
@@ -368,7 +469,7 @@ fn resolve_ts(ctx: &Ctx, from: &str, source: &str, packages: &[Package]) -> Opti
 /// set: the exact path, then its TS source under `NodeNext`'s output-extension mapping
 /// (`y.js` → `y.ts`/`y.tsx`, `.jsx` → `.tsx`, `.mjs` → `.mts`, `.cjs` → `.cts`), then
 /// `target.<ext>`, then `target/index.<ext>` (§9).
-fn probe_ts(ctx: &Ctx, target: &str) -> Option<String> {
+fn probe_ts(ctx: &Ctx<'_>, target: &str) -> Option<String> {
     const EXTS: [&str; 8] = ["ts", "tsx", "js", "jsx", "cjs", "mjs", "mts", "cts"];
     const NODE_NEXT: [(&str, &[&str]); 4] = [
         (".cjs", &[".cts"]),
@@ -384,7 +485,7 @@ fn probe_ts(ctx: &Ctx, target: &str) -> Option<String> {
             && let Some(found) = sources
                 .iter()
                 .map(|ts| format!("{stem}{ts}"))
-                .find(|c| ctx.is_tracked(c))
+                .find(|cand| ctx.is_tracked(cand))
         {
             return Some(found);
         }
@@ -406,6 +507,10 @@ fn probe_ts(ctx: &Ctx, target: &str) -> Option<String> {
 
 /// The tree-sitter grammar for a TS/JS file: `.tsx` needs the TSX dialect, `.ts`/`.mts`/
 /// `.cts` the plain TypeScript one, every other extension the JavaScript grammar.
+#[expect(
+    clippy::single_call_fn,
+    reason = "the TS/JS language callback, handed to file_refs"
+)]
 fn ts_language(file: &str) -> Language {
     match ext_of(file).as_deref() {
         Some("cts" | "mts" | "ts") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
@@ -416,60 +521,21 @@ fn ts_language(file: &str) -> Language {
 
 // ─── Rust ─────────────────────────────────────────────────────────────────────
 
-/// Rust extraction (§9): the head segment of a `use` path or an `extern crate`
-/// name is resolved against the workspace-member map (tracked `Cargo.toml`
-/// `[package].name`, hyphens folded to underscores to match the code identifier).
-/// `crate`/`self`/`super` are intra-crate and never cross a node boundary.
-struct RustLang;
-
-/// A tracked `Cargo.toml`'s `[package]` (§9). Unknown fields are ignored.
-#[derive(Deserialize)]
-struct CargoToml {
-    package: Option<CargoPackage>,
-}
-
-#[derive(Deserialize)]
-struct CargoPackage {
-    name: String,
-}
-
-impl Extractor for RustLang {
-    fn extract(&self, ctx: &Ctx) -> Result<Vec<FileRef>> {
-        // Crate identifier (underscored) → the member directory that defines it.
-        let mut crates: BTreeMap<String, String> = BTreeMap::new();
-        for file in ctx.with_name("Cargo.toml") {
-            let Some(src) = ctx.read(file)? else {
-                continue;
-            };
-            if let Ok(CargoToml {
-                package: Some(package),
-            }) = toml::from_str::<CargoToml>(&src)
-            {
-                crates
-                    .entry(package.name.replace('-', "_"))
-                    .or_insert_with(|| parent_dir(file).to_owned());
-            }
-        }
-
-        let rust = |_: &str| tree_sitter_rust::LANGUAGE.into();
-        file_refs(ctx, &["rs"], rust, collect_rust_crate_heads, &|_, head| {
-            crates.get(head).cloned()
-        })
-    }
-}
-
 /// Collect the head crate segment of every `use` declaration and `extern crate`
 /// paired with its 0-based line, dropping the intra-crate roots
 /// `crate`/`self`/`super`.
-fn collect_rust_crate_heads(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the Rust extractor's collect callback, handed to file_refs"
+)]
+fn collect_rust_crate_heads(root: Node<'_>, src: &[u8], out: &mut Keys) {
     walk(root, |node, _| {
         match node.kind() {
             "use_declaration" => {
                 let row = node.start_position().row;
-                let clause = node.child_by_field_name("argument");
-                clause
-                    .into_iter()
-                    .for_each(|c| use_heads(c, src, &mut |head| out.push((head, row))));
+                if let Some(clause) = node.child_by_field_name("argument") {
+                    use_heads(clause, src, &mut |head| out.push((head, row)));
+                }
             }
             "extern_crate_declaration" => {
                 if let Some(head) = extern_crate_name(node, src) {
@@ -485,7 +551,7 @@ fn collect_rust_crate_heads(root: Node, src: &[u8], out: &mut Vec<(String, usize
 /// Emit the head segment of every path a `use` clause names (`foo` in
 /// `use foo::bar::Baz`), skipping intra-crate roots. A brace-rooted list
 /// (`use {a::x, b::y}`, `use ::{a::x}`) names one head per item.
-fn use_heads(clause: Node, src: &[u8], emit: &mut dyn FnMut(String)) {
+fn use_heads(clause: Node<'_>, src: &[u8], emit: &mut dyn FnMut(String)) {
     let list = match clause.kind() {
         "use_list" => Some(clause),
         "scoped_use_list" if clause.child_by_field_name("path").is_none() => {
@@ -507,19 +573,30 @@ fn use_heads(clause: Node, src: &[u8], emit: &mut dyn FnMut(String)) {
 }
 
 /// The crate name of an `extern crate NAME [as ALIAS]` — the first identifier.
-fn extern_crate_name(node: Node, src: &[u8]) -> Option<String> {
+#[expect(
+    clippy::single_call_fn,
+    reason = "per extern_crate_declaration node inside the Rust walk, a lazy step"
+)]
+fn extern_crate_name(node: Node<'_>, src: &[u8]) -> Option<String> {
     let mut cursor = node.walk();
     node.children(&mut cursor)
-        .find(|c| c.kind() == "identifier")
-        .and_then(|c| c.utf8_text(src).ok())
+        .find(|kid| kid.kind() == "identifier")
+        .and_then(|ident| ident.utf8_text(src).ok())
         .map(str::to_owned)
 }
 
 /// The leading path segment of a Rust use-path text (`crate::model::Node` →
 /// `crate`, `a::{b, c}` → `a`), leading `::` stripped.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::single_call_fn,
+        reason = "the unit test below calls it directly"
+    )
+)]
 fn first_path_segment(text: &str) -> &str {
     text.trim_start_matches(':')
-        .split(|c: char| c == ':' || c == '{' || c.is_whitespace())
+        .split(|ch: char| ch == ':' || ch == '{' || ch.is_whitespace())
         .next()
         .unwrap_or("")
         .trim()
@@ -527,36 +604,15 @@ fn first_path_segment(text: &str) -> &str {
 
 // ─── Python ───────────────────────────────────────────────────────────────────
 
-/// Python extraction (§9): a dotted module from an `import a.b.c` or
-/// `from a.b import x` resolves against the tracked-file map (`a/b/c.py` →
-/// `a.b.c`, `a/b/__init__.py` → `a.b`). Relative imports (`from . import x`) carry
-/// no dotted module and are left to `allow:`.
-struct Python;
-
-impl Extractor for Python {
-    fn extract(&self, ctx: &Ctx) -> Result<Vec<FileRef>> {
-        let files: Vec<&String> = ctx.with_ext(&["py"]).collect();
-        // Dotted module → the tracked file that defines it (first declarer wins).
-        let mut modules: BTreeMap<String, String> = BTreeMap::new();
-        for file in &files {
-            modules
-                .entry(python_module_name(file))
-                .or_insert_with(|| (*file).clone());
-        }
-
-        let python = |_: &str| tree_sitter_python::LANGUAGE.into();
-        file_refs(
-            ctx,
-            &["py"],
-            python,
-            collect_python_modules,
-            &|_, module| modules.get(module).cloned(),
-        )
-    }
-}
-
 /// The dotted module a tracked `.py` file would define: `a/b/c.py` → `a.b.c`,
 /// `a/b/__init__.py` → `a.b`.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::single_call_fn,
+        reason = "the unit test below calls it directly"
+    )
+)]
 fn python_module_name(path: &str) -> String {
     let stem = path.strip_suffix(".py").unwrap_or(path);
     let stem = stem.strip_suffix("/__init__").unwrap_or(stem);
@@ -567,7 +623,11 @@ fn python_module_name(path: &str) -> String {
 /// 0-based line: each `dotted_name` (or `aliased_import`) under an
 /// `import_statement`, and the `module_name` of a `from`-import when it is dotted
 /// (relative imports skipped).
-fn collect_python_modules(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
+#[expect(
+    clippy::single_call_fn,
+    reason = "the Python extractor's collect callback, handed to file_refs"
+)]
+fn collect_python_modules(root: Node<'_>, src: &[u8], out: &mut Keys) {
     walk(root, |node, _| {
         match node.kind() {
             "import_statement" => {
@@ -606,27 +666,33 @@ fn collect_python_modules(root: Node, src: &[u8], out: &mut Vec<(String, usize)>
 
 // ─── shared helpers ───────────────────────────────────────────────────────────
 
-/// A walker's `(key, 0-based row)` output, the input [`file_refs`] resolves.
-type Keys = Vec<(String, usize)>;
-
-/// The references the tracked `exts` files draw, in sorted file order: each file is
-/// read, parsed, walked by `collect` into `(key, 0-based row)` pairs and resolved to its
-/// defining file on one of up to one thread per core — parsing dominates extraction, and a
-/// tree never outlives its file. A file [`Ctx::read`] skips draws none; the first failure
-/// in file order wins, as a serial loop would report it.
+/// The references the tracked `exts` files draw, in sorted file order.
+///
+/// Each file is read, parsed, walked by `collect` into `(key, 0-based row)` pairs and
+/// resolved to its defining file on one of up to one thread per core — parsing dominates
+/// extraction, and a tree never outlives its file. A file [`Ctx::read`] skips draws none;
+/// the first failure in file order wins, as a serial loop would report it. A grammar-load
+/// or parse failure is a §5.3 internal error (exit 3) — the extractor crashing, never a
+/// repo-out-of-spec case.
 fn file_refs(
-    ctx: &Ctx,
+    ctx: &Ctx<'_>,
     exts: &'static [&'static str],
     language: fn(&str) -> Language,
-    collect: fn(Node, &[u8], &mut Keys),
+    collect: fn(Node<'_>, &[u8], &mut Keys),
     resolve: &(dyn Fn(&str, &str) -> Option<String> + Sync),
 ) -> Result<Vec<FileRef>> {
     let files: Vec<_> = ctx.with_ext(exts).collect();
-    let per_file = crate::par::par_map(&files, |file| {
+    let per_file = par_map(&files, |file| {
         let Some(src) = ctx.read(file)? else {
             return Ok(Vec::new());
         };
-        let tree = parse(&mut Parser::new(), &language(file), &src, file)?;
+        let mut parser = Parser::new();
+        parser
+            .set_language(&language(file))
+            .map_err(|err| SteleError::internal(format!("load grammar for {file}: {err}")))?;
+        let tree = parser
+            .parse(&src, None)
+            .ok_or_else(|| SteleError::internal(format!("tree-sitter failed to parse {file}")))?;
         let mut keys = Vec::new();
         collect(tree.root_node(), src.as_bytes(), &mut keys);
         Ok(keys
@@ -634,9 +700,11 @@ fn file_refs(
             .filter_map(|(key, row)| {
                 Some(FileRef {
                     from: (*file).clone(),
+                    line: row.saturating_add(1),
+                    // the reference's own trimmed line, used verbatim in structural
+                    // locations (§4.2)
+                    text: src.lines().nth(row).unwrap_or("").trim().to_owned(),
                     to: resolve(file, &key)?,
-                    line: row + 1,
-                    text: source_line(&src, row),
                 })
             })
             .collect())
@@ -649,37 +717,37 @@ fn file_refs(
         .collect())
 }
 
-/// Parse `src` with `language`, mapping a grammar-load or parse failure to a §5.3
-/// internal error (exit 3) — the extractor crashing, never a repo-out-of-spec case.
-fn parse(parser: &mut Parser, language: &Language, src: &str, file: &str) -> Result<Tree> {
-    parser
-        .set_language(language)
-        .map_err(|e| SteleError::internal(format!("load grammar for {file}: {e}")))?;
-    parser
-        .parse(src, None)
-        .ok_or_else(|| SteleError::internal(format!("tree-sitter failed to parse {file}")))
-}
-
-/// Collect every Elixir module reference paired with its 0-based line — one entry per
-/// occurrence, so the structural class can locate each reference. A dotted module name
-/// is a single `alias` node in this grammar, but a multi-alias brace group
+/// Collect every Elixir module reference paired with its 0-based line.
+///
+/// One entry per occurrence, so the structural class can locate each reference. A dotted
+/// module name is a single `alias` node in this grammar, but a multi-alias brace group
 /// (`alias A.B.{C, D}`, and the analogous `import`/`require`/`use` forms) parses as a
 /// `dot` whose `left` is the shared prefix `alias` and whose `right` is a `tuple` of
 /// leaf `alias`es. Such a group is EXPANDED into its component modules (`A.B.C`,
 /// `A.B.D`); the bare prefix `A.B` is NOT itself a reference, so the group's inner
 /// aliases are consumed here and never collected standalone.
-fn collect_module_refs(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::single_call_fn,
+        reason = "the Elixir extractor's collect callback, handed to file_refs; a unit test calls it directly"
+    )
+)]
+fn collect_module_refs(root: Node<'_>, src: &[u8], out: &mut Keys) {
     walk(root, |node, _| {
         if node.kind() == "dot"
             && let Some(tuple) = node
                 .child_by_field_name("right")
-                .filter(|r| r.kind() == "tuple")
+                .filter(|right| right.kind() == "tuple")
             && let Some(prefix) = node
                 .child_by_field_name("left")
-                .and_then(|l| l.utf8_text(src).ok())
+                .and_then(|left| left.utf8_text(src).ok())
         {
             let mut cursor = tuple.walk();
-            for member in tuple.children(&mut cursor).filter(|c| c.kind() == "alias") {
+            for member in tuple
+                .children(&mut cursor)
+                .filter(|kid| kid.kind() == "alias")
+            {
                 if let Ok(name) = member.utf8_text(src) {
                     out.push((format!("{prefix}.{name}"), member.start_position().row));
                 }
@@ -696,25 +764,10 @@ fn collect_module_refs(root: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
     });
 }
 
-/// The trimmed source text of the line at 0-based `row` — a reference's own line
-/// (e.g. `alias AcmeWeb.Billing.Charge`), used verbatim in structural locations (§4.2).
-fn source_line(src: &str, row: usize) -> String {
-    src.lines().nth(row).unwrap_or("").trim().to_owned()
-}
-
-/// A repo-root-relative path as a POSIX string (forward slashes on every platform).
-fn posix(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
 /// A POSIX path's lowercased final extension without the dot, or `None`.
 fn ext_of(path: &str) -> Option<String> {
-    let name = basename(path);
-    let dot = name.rfind('.')?;
-    if dot == 0 {
-        return None;
-    }
-    Some(name[dot + 1..].to_ascii_lowercase())
+    let (stem, ext) = basename(path).rsplit_once('.')?;
+    (!stem.is_empty()).then(|| ext.to_ascii_lowercase())
 }
 
 /// A POSIX path's final segment.
@@ -739,9 +792,7 @@ fn join(base: &str, rel: &str) -> String {
     for segment in rel.split('/') {
         match segment {
             "" | "." => {}
-            ".." => {
-                stack.pop();
-            }
+            ".." => stack.truncate(stack.len().saturating_sub(1)),
             other => stack.push(other),
         }
     }

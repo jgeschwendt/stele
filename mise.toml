@@ -5,24 +5,34 @@ rust = "stable"
 
 # The whole gate: hk's pre-push and CI run this, nothing else. Its four parts run in
 # parallel; the first failure stops the rest and fails the run.
+# Every run is one floodgate trace: `check` wraps `check:steps`, and each step is a span
+# (.mise/tasks/span): `mise run span -- <name> -- <cmd…>`.
 [tasks.check]
-depends = ["check:clippy", "check:fmt", "check:graph", "check:test"]
 description = "the gate hk's pre-push and CI run: fmt, clippy, tests and stele check → emit --check, in parallel"
+run = "mise run span -- check -- mise run check:steps"
 
 [tasks."check:clippy"]
-run = "cargo clippy --all-targets -- -D warnings"
+run = "mise run span -- clippy -- cargo clippy --all-targets -- -D warnings"
 
 [tasks."check:fmt"]
-run = "cargo fmt --check"
+run = "mise run span -- fmt -- cargo fmt --check"
 
 # Order is load-bearing: the graph gate runs the binary `cargo build` just made. Never
 # `stele build` here: it is the sole writer of .stele/graph.lock and would launder a
 # stale lock (§5.1).
 [tasks."check:graph"]
-run = "cargo build && ./target/debug/stele check && ./target/debug/stele emit --check"
+run = [
+  "mise run span -- build -- cargo build",
+  "mise run span -- stele.check -- ./target/debug/stele check",
+  "mise run span -- stele.emit -- ./target/debug/stele emit --check",
+]
+
+[tasks."check:steps"]
+depends = ["check:clippy", "check:fmt", "check:graph", "check:test"]
+description = "the steps of check, one span each"
 
 [tasks."check:test"]
-run = "cargo test"
+run = "mise run span -- test -- cargo test"
 
 [tasks.figures]
 description = "Render docs/figures/*.png from the Claude Design canvas source"

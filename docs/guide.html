@@ -63,7 +63,7 @@
 <div class="stack">
 <pre class="snippet"><code>curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash
 </code></pre>
-<p class="docs-note">Pin a version with <code class="code">… | bash -s v0.3.0</code>; prereleases with <code class="code">… | channel=canary bash</code>. The binary lands in <code class="code">~/.local/bin/stele</code>. From source: <code class="code">cargo install --git https://github.com/jgeschwendt/stele stele-cli</code>.</p>
+<p class="docs-note">Pin a version with <code class="code">… | bash -s v0.4.0</code>; prereleases with <code class="code">… | channel=canary bash</code>. The binary lands in <code class="code">~/.local/bin/stele</code>. From source: <code class="code">cargo install --git https://github.com/jgeschwendt/stele stele-cli</code>.</p>
 <h3 class="h3" id="install-upgrading-from-0-2">Upgrading from 0.2</h3>
 <p class="docs-note">A repo whose lock is <code class="code">version</code> 1 fails every verb until it is migrated (<a class="link" href="spec.html#sources-and-artifacts-lockfile">SPEC §3.2</a>, no dual-read) —</p>
 <pre class="snippet"><code>committed lock is version 1; this engine writes version 3. run stele migrate, then stele build
@@ -152,7 +152,7 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
     - uses: actions/checkout@v7
       with:
         fetch-depth: 0        # full history — freshness checks use blame
-    - run: curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.3.0/scripts/install.sh | bash -s v0.3.0
+    - run: curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.4.0/scripts/install.sh | bash -s v0.4.0
     - run: ~/.local/bin/stele check
     - run: ~/.local/bin/stele emit --check
 </code></pre>

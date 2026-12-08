@@ -15,7 +15,7 @@
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | channel=canary bash   # prereleases
-#   curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.3.0/scripts/install.sh | bash -s v0.3.0
+#   curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.4.0/scripts/install.sh | bash -s v0.4.0
 #
 # Environment:
 #   channel             release channel: stable (default), canary

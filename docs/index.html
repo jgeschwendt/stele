@@ -59,7 +59,7 @@
         <text class="meta" x="14" y="64">directories · stele init</text>
         <rect class="box" x="0.5" y="92.5" width="210" height="56" />
         <text class="name" x="14" y="116">comment anchors</text>
-        <text class="meta" x="14" y="136">landmarks · path#symbol</text>
+        <text class="meta" x="14" y="136">landmark · claim comments</text>
         <rect class="box" x="0.5" y="164.5" width="210" height="56" />
         <text class="name" x="14" y="188">typed blocks</text>
         <text class="meta" x="14" y="208">AGENTS.md · stele fence</text>
@@ -266,7 +266,7 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
 <section class="docs-section" id="plan" data-component="plan">
   <header>
     <h2 class="h2">Next</h2>
-    <p class="docs-note">Unbuilt, first first. <code class="code">shift brief</code> reads this list,
+    <p class="docs-note">Unbuilt, in priority order. <code class="code">shift brief</code> reads this list,
       and a landing that changes it edits it here.</p>
   </header>
   <ul class="stack" role="list" id="next">
@@ -277,7 +277,7 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
     <li>A lock built on an unborn HEAD stamps every claim <code class="code">verified: null</code>, and freshness skips a null watermark, so the greenfield flow (init, build, first commit) is never fresh-checked. Needs a call: re-stamp on the first build with a HEAD, or report null as a finding.</li>
     <li>A heading anchor below a node AGENTS.md's generated region records its on-disk line, so an <code class="code">emit</code> that resizes the region stales the lock just built (build → emit → commit, then <code class="code">check</code> exit 2). Needs a call: stamp heading anchors region-independently (the lock's <code class="code">file:line</code> then stops matching the file), or have <code class="code">emit</code> re-stamp.</li>
     <li>A parser-less claim's churn count starts at the build's HEAD, so the commit that carries the re-verified edit counts against its own watermark: with <code class="code">churn_threshold = 0</code> the edit → build → commit flow always ends red, and every leash is effectively N−1. Needs a call: stamp the file's blob and count only commits that change it, or document the off-by-one.</li>
-    <li>The Linux release is a glibc-linked binary, but <code class="code">install.sh</code>, <code class="code">release.sh</code> and <code class="code">release.yaml</code> say "one static executable". Needs a call: build <code class="code">*-linux-musl</code>, or reword.</li>
+    <li>The Linux release is a glibc-linked binary, but <code class="code">install.sh</code>, <code class="code">release.sh</code>, <code class="code">release.yaml</code> and the spec's implementation notes call it static. Needs a call: build <code class="code">*-linux-musl</code>, or reword.</li>
     <li>Tracked-only reads the spec's §2.4 scope implies but the engine skips: a <code class="code">&lt;path&gt;#&lt;symbol&gt;</code> anchor into an untracked or gitignored file resolves, and an untracked <code class="code">.steleignore</code> applies. The gate must fold the path, count gitlinks, and exempt undercover mode, which never commits its <code class="code">.steleignore</code>: a byte-exact <code class="code">git ls-files</code> match breaks submodule anchors and <code class="code">./src/m.rs#f</code> spellings.</li>
     <li>CommonMark context the markdown scanners miss: a <code class="code">#</code> line in indented code reads as a heading (a 4-space guard alone breaks list-nested headings), headings and fences inside <code class="code">&lt;!-- --&gt;</code> count in heading resolution, <code class="code">migrate</code> rewrites a list-nested legacy marker sample and misses a multi-line flow <code class="code">decided_by: [</code> list.</li>
     <li><code class="code">--run-commands</code> has no timeout, so a background child holding the pipe hangs <code class="code">check</code>. This needs a SPEC knob first.</li>

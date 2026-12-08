@@ -42,7 +42,7 @@
 
 <header class="stack">
   <p class="eyebrow">stele — guide</p>
-  <p class="lead docs-lead">The five-minute path from a bare repo to a CI-enforced agent-doc graph. The <a class="link" href="spec.html">SPEC</a> is the contract and covers every rule in depth; <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a> is a full worked example. This guide is just the happy path.</p>
+  <p class="lead docs-lead">From a bare repo to a CI-enforced agent-doc graph. Every rule behind it is in <a class="link" href="spec.html">the spec</a>; <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a> is a worked example.</p>
   <nav class="row docs-toc" aria-label="sections">
     <a class="pill" href="#install">install</a>
     <a class="pill" href="#scaffold">scaffold</a>
@@ -50,7 +50,6 @@
     <a class="pill" href="#build-and-commit">build &amp; commit</a>
     <a class="pill" href="#enforce-in-ci">enforce in CI</a>
     <a class="pill" href="#query-it">query</a>
-    <a class="pill" href="#no-engine">no engine</a>
     <a class="pill" href="#undercover-mode">undercover</a>
     <a class="pill" href="index.html">design</a>
     <a class="pill" href="spec.html">spec</a>
@@ -157,42 +156,7 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
     - run: ~/.local/bin/stele check
     - run: ~/.local/bin/stele emit --check
 </code></pre>
-<p class="docs-note"><code class="code">stele check</code> runs six assertion classes over lock vs. code and exits nonzero with findings:</p>
-<div class="table-wrap">
-<table data-table>
-<thead>
-<tr>
-<th>class</th>
-<th>catches</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>referential</td>
-<td>anchors pointing at symbols/landmarks/files that no longer exist</td>
-</tr>
-<tr>
-<td>structural</td>
-<td>declared dependencies the code doesn&#39;t have — and code dependencies never declared</td>
-</tr>
-<tr>
-<td>exhaustiveness</td>
-<td>directories no node covers — unrouted context an agent can&#39;t navigate to</td>
-</tr>
-<tr>
-<td>budget</td>
-<td>node docs exceeding their token budget</td>
-</tr>
-<tr>
-<td>freshness</td>
-<td>anchored code changed since the claim was last verified (<code class="code">stele blame &lt;node&gt;/&lt;slug&gt;</code> shows who/when)</td>
-</tr>
-<tr>
-<td>liveness</td>
-<td>documented <code class="code">commands:</code> that no longer resolve or run</td>
-</tr>
-</tbody></table>
-</div>
-<p class="docs-note"><code class="code">stele emit --check</code> fails if committed AGENTS.md files diverge from what the lock would render. Useful flags: <code class="code">check --only &lt;class&gt;</code>, <code class="code">check --run-commands</code> (actually execute <code class="code">commands:</code>), <code class="code">check --freeze</code> (accept current structure as baseline), <code class="code">--json</code> everywhere for the machine envelope.</p>
+<p class="docs-note"><code class="code">stele check</code> runs <a class="link" href="index.html#assertions">the six assertion classes</a> over lock vs. code and exits 1 with findings; <code class="code">stele emit --check</code> fails when committed AGENTS.md files diverge from what the lock renders.</p>
 </div>
 </section>
 
@@ -201,32 +165,15 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
 <h2 class="h2">6 · Query it</h2>
 </header>
 <div class="stack">
-<p class="docs-note">Agents (and you) read the graph instead of grepping docs:</p>
-<pre class="snippet"><code>stele root                       # the system node — start here
-stele unfold payments --depth 2  # a node with its children
-stele invariants --touching src/charge.rs   # claims governing a file you&#39;re editing
-stele hazards                    # every active hazard
-stele nodes --kind container
-stele blame payments/idempotent-charges     # provenance of one claim
-</code></pre>
-<p class="docs-note">For MCP-capable harnesses, <code class="code">stele serve</code> speaks JSON-RPC over stdio and exposes the same read verbs as tools:</p>
+<p class="docs-note">Agents and humans read the graph through <a class="link" href="index.html#query">the query verbs</a> instead of grepping docs, starting from <code class="code">stele root</code>. For MCP-capable harnesses, <code class="code">stele serve</code> exposes the query verbs and <code class="code">check</code> as tools:</p>
 <pre class="snippet"><code>{ &quot;mcpServers&quot;: { &quot;stele&quot;: { &quot;command&quot;: &quot;stele&quot;, &quot;args&quot;: [&quot;serve&quot;] } } }
 </code></pre>
 </div>
 </section>
 
-<section class="docs-section" id="no-engine">
-<header>
-<h2 class="h2">7 · No engine? Nothing breaks</h2>
-</header>
-<div class="stack">
-<p class="docs-note">The emitted <code class="code">AGENTS.md</code> files are complete, standard-compliant markdown — every harness that reads AGENTS.md gets the full graph content with zero tooling. The degradation ladder is deliberate: plain files → CLI queries → MCP. The engine adds verification and lazy navigation; it never becomes a reading dependency.</p>
-</div>
-</section>
-
 <section class="docs-section" id="undercover-mode">
 <header>
-<h2 class="h2">8 · Undercover mode</h2>
+<h2 class="h2">7 · Undercover mode</h2>
 </header>
 <div class="stack">
 <p class="docs-note">When you&#39;re the <em>only</em> stele user on a shared repo — a work, upstream, or open-source checkout whose collaborators must never see a stele artifact — run it privately:</p>

@@ -42,31 +42,85 @@
 <header class="stack">
   <p class="eyebrow">authored intent vs extracted truth</p>
   <p class="lead docs-lead">stele compiles a typed knowledge graph from three authored sources — the
-    file tree, comment anchors, and typed blocks in AGENTS.md files — and reconciles it against a
-    graph extracted from the code. CI asserts the two against each other in both directions: an
-    undeclared dependency means the code broke the signature, an unbacked declaration means the doc
-    lied. The same graph answers agent queries and materializes standard-compliant AGENTS.md files,
-    so every harness gets the full content with zero engine.</p>
-  <figure class="figure"><img class="figure-light" src="figures/authored-vs-extracted.png" alt="Three authored sources — the file tree, comment anchors, typed blocks in AGENTS.md — build the declared graph.lock; the source files yield the extracted graph; stele check reconciles the two in both directions, flagging an undeclared dependency (the code broke the signature) or an unbacked declaration (the doc lied); the graph then answers agent queries and emits AGENTS.md." /><img class="figure-dark" src="figures/authored-vs-extracted-dark.png" alt="" aria-hidden="true" loading="lazy" /><figcaption>Authored intent vs extracted truth: CI asserts the declared graph against the extracted one in both directions. Source: Claude Design canvas <a href="https://claude.ai/artifact/EgQ9s4REGVmpP5PZ7jVLbK">stele figures</a>, board authored-vs-extracted.</figcaption></figure>
+    file tree, comment anchors, and typed blocks in AGENTS.md files — and CI asserts it against a
+    graph extracted from the code, in both directions. The same graph answers agent queries and
+    renders standard AGENTS.md files, so every harness gets the full content with zero engine.</p>
+  <figure class="figure">
+    <div class="flow">
+      <svg width="980" height="322" viewBox="0 0 980 322" role="img" aria-label="Three authored sources — the file tree, comment anchors and typed blocks in AGENTS.md — build graph.lock; the source files yield the extracted graph; stele check asserts the two against each other in both directions. Agent queries and the emitted AGENTS.md files read graph.lock.">
+        <defs>
+          <marker id="flow-head" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto">
+            <path class="head" d="M0 0 L8 4 L0 8 Z" />
+          </marker>
+        </defs>
+        <text class="lane" x="0" y="12">authored intent</text>
+        <rect class="box" x="0.5" y="20.5" width="210" height="56" />
+        <text class="name" x="14" y="44">file tree</text>
+        <text class="meta" x="14" y="64">directories · stele init</text>
+        <rect class="box" x="0.5" y="92.5" width="210" height="56" />
+        <text class="name" x="14" y="116">comment anchors</text>
+        <text class="meta" x="14" y="136">landmarks · path#symbol</text>
+        <rect class="box" x="0.5" y="164.5" width="210" height="56" />
+        <text class="name" x="14" y="188">typed blocks</text>
+        <text class="meta" x="14" y="208">AGENTS.md · stele fence</text>
+        <text class="lane" x="0" y="252">extracted truth</text>
+        <rect class="box" x="0.5" y="264.5" width="210" height="56" />
+        <text class="name" x="14" y="288">source files</text>
+        <text class="meta" x="14" y="308">imports · symbols</text>
+
+        <path class="wire" d="M211 48 H240 M211 120 H240 M211 192 H240 M240 48 V192" />
+        <path class="wire" d="M240 120 H290" marker-end="url(#flow-head)" />
+        <path class="wire" d="M211 292 H290" marker-end="url(#flow-head)" />
+
+        <rect class="box" x="290.5" y="92.5" width="180" height="56" />
+        <text class="name" x="304" y="116">graph.lock</text>
+        <text class="meta" x="304" y="136">stele build, locally</text>
+        <rect class="box" x="290.5" y="264.5" width="180" height="56" />
+        <text class="name" x="304" y="288">extracted graph</text>
+        <text class="meta" x="304" y="308">on every check</text>
+
+        <path class="wire" d="M380 92 V30 H560" marker-end="url(#flow-head)" />
+        <text class="wire-label" x="460" y="22">read</text>
+        <path class="wire" d="M471 120 H560" marker-end="url(#flow-head)" />
+        <text class="wire-label" x="515" y="112">declared</text>
+        <path class="wire" d="M471 292 H560" marker-end="url(#flow-head)" />
+        <text class="wire-label" x="515" y="284">extracted</text>
+
+        <rect class="box" x="560.5" y="0.5" width="419" height="60" />
+        <text class="name" x="576" y="26">agent queries · AGENTS.md</text>
+        <text class="meta" x="576" y="46">CLI · MCP · stele emit</text>
+
+        <rect class="key" x="560" y="92" width="420" height="229" />
+        <text class="name on-key" x="576" y="118">stele check</text>
+        <text class="meta on-key" x="576" y="138">both directions · exit 1 on a finding</text>
+        <text class="meta on-key" x="576" y="172">in the code, not declared</text>
+        <text class="on-key" x="576" y="192">an undeclared dependency: the code broke the signature</text>
+        <text class="meta on-key" x="576" y="226">declared, not in the code</text>
+        <text class="on-key" x="576" y="246">an unbacked declaration: the doc lied</text>
+        <text class="on-key" x="576" y="282">then stele emit --check: the files match the lock</text>
+        <text class="on-key" x="576" y="304">CI never runs stele build, which would launder staleness</text>
+      </svg>
+    </div>
+    <figcaption>Build is the reconciliation point: it re-stamps each claim against the current code,
+      so it runs locally once a claim is reviewed, and the lock is committed with the change.</figcaption>
+  </figure>
   <p class="docs-flavor"><em>stele</em> /ˈstiːli/ — an inscribed standing stone that publicly declares
     the law. The territory is checked against it.</p>
   <div class="row">
     <span class="badge badge-accent">v0.3.0 · glyph notation</span>
     <span class="badge">SPEC Draft 0.10 — the contract</span>
     <span class="badge">self-hosting: this repo runs its own gate</span>
-    <span class="badge">adopted: an external repo gates on a pinned stele in CI</span>
   </div>
   <nav class="row docs-toc" aria-label="sections">
     <a class="pill" href="#why">why</a>
     <a class="pill" href="#install">install</a>
     <a class="pill" href="#ladder">degradation ladder</a>
-    <a class="pill" href="#adopt">adoption path</a>
     <a class="pill" href="#notation">notation</a>
     <a class="pill" href="#assertions">assertion suite</a>
     <a class="pill" href="#query">query surface</a>
     <a class="pill" href="#undercover">undercover mode</a>
+    <a class="pill" href="#plan">next</a>
     <a class="pill" href="#artifacts">artifacts</a>
-    <a class="pill" href="#gate-spans">gate spans</a>
     <a class="pill" href="guide.html">guide</a>
     <a class="pill" href="spec.html">spec</a>
   </nav>
@@ -79,105 +133,59 @@
       <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a>.</p>
   </header>
   <p>Measured evidence says coding agents don't benefit from prose overviews of a codebase — even
-    human-written ones — and are actively harmed by stale or redundant context. What does transmit
-    value: concrete tooling commands, non-derivable invariants and hazards, and navigation structure
-    delivered lazily at the point of relevance. Every existing tool either <em>generates</em> docs from
-    code (unverified, drifting) or <em>checks</em> declared architecture forward-only (never coupled to
-    the docs agents read). stele occupies the empty intersection: the docs are a typed, queryable graph
-    compiled from authored intent, verified against the extracted truth of the code, in CI, both
-    directions — and they degrade to plain markdown files any harness can read.</p>
+    human-written ones — and are harmed by stale or redundant context. What transmits value:
+    concrete tooling commands, non-derivable invariants and hazards, and navigation structure
+    delivered lazily at the point of relevance. Existing tools either <em>generate</em> docs from
+    code (unverified, drifting) or <em>check</em> declared architecture forward-only (never coupled to
+    the docs agents read). stele occupies the intersection: the docs are a typed, queryable graph
+    compiled from authored intent and verified against the code in CI, both directions — and they
+    degrade to plain markdown any harness can read.</p>
 </section>
 
 <section class="docs-section" id="install" data-component="install">
   <header>
     <h2 class="h2">Install</h2>
-    <p class="docs-note">One static executable. The installer resolves a release, verifies the
-      sha256, and drops the binary in <code class="code">~/.local/bin</code>.</p>
+    <p class="docs-note">One executable. The installer resolves a release, verifies the sha256, and
+      drops the binary in <code class="code">~/.local/bin</code>; pinning, prereleases, building from
+      source and the rest of the adoption path are in <a class="link" href="guide.html">the guide</a>.</p>
   </header>
   <pre class="snippet">curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash</pre>
-  <pre class="snippet"><span class="snippet-note"># pin a version</span>
-curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.3.0/scripts/install.sh | bash -s v0.3.0
-
-<span class="snippet-note"># prereleases</span>
-curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | channel=canary bash</pre>
-  <pre class="snippet"><span class="snippet-note"># from source</span>
-cargo install --git https://github.com/jgeschwendt/stele stele-cli</pre>
 </section>
 
 <section class="docs-section" id="ladder" data-component="ladder">
   <header>
     <h2 class="h2">The degradation ladder</h2>
-    <p class="docs-note">Files → CLI → MCP is a spec invariant, not an implementation detail. Each
-      rung adds capability; none becomes a reading dependency.</p>
+    <p class="docs-note">Files → CLI → MCP is a spec invariant. Each rung adds capability; none
+      becomes a reading dependency, since every answer is derivable from the files.</p>
   </header>
-  <figure class="figure"><img class="figure-light" src="figures/degradation-ladder.png" alt="Three rungs left to right: files, then CLI, then MCP, each adding capability; a line from the CLI and MCP rungs returns to the files rung, since every answer is derivable from the files." /><img class="figure-dark" src="figures/degradation-ladder-dark.png" alt="" aria-hidden="true" loading="lazy" /><figcaption>The degradation ladder: files → CLI → MCP, and every rung's answer is derivable from the files. Source: Claude Design canvas <a href="https://claude.ai/artifact/EgQ9s4REGVmpP5PZ7jVLbK">stele figures</a>, board degradation-ladder.</figcaption></figure>
-</section>
-
-<section class="docs-section" id="adopt" data-component="adopt">
-  <header>
-    <h2 class="h2">Adoption path</h2>
-    <p class="docs-note">Bare repo to CI-enforced graph. The long form is
-      <a class="link" href="guide.html">the guide</a>; every rule behind it is in
-      <a class="link" href="spec.html">the spec</a>.</p>
-  </header>
-  <ol class="steps">
-    <li><strong>Install</strong> — one binary, pinned in CI to the version you tested against.</li>
-    <li><strong>Scaffold</strong> — <code class="code">stele init</code> from the repo root scaffolds
-      AGENTS.md skeletons: a <code class="code">system</code> node at the root,
-      <code class="code">container</code> nodes for candidate directories. Fill in
-      <code class="code">purpose</code>, real <code class="code">commands</code>, and the claims worth
-      enforcing; delete the skeletons that don't deserve a node. The graph follows interface
-      boundaries, not the tree.</li>
-    <li><strong>Anchor your claims</strong> — every invariant and hazard names an anchor:
-      <code class="code">path#symbol</code> for a definition or markdown heading, or
-      <code class="code">※ &lt;slug&gt;</code> for a named landmark comment
-      (<code class="code">// ※ refund-cap</code>) that survives renames and moves — the
-      <code class="code">anchor:</code> field quotes that token verbatim. Anchors are what make a
-      claim checkable.</li>
-    <li><strong>Build</strong> — <code class="code">stele build</code> compiles authored sources into
-      <code class="code">.stele/graph.lock</code> and <code class="code">.stele/index/</code>. Build is
-      the reconciliation point: it re-stamps each claim's verified mark against current code, so run
-      it locally once you've reviewed that the claim still holds.</li>
-    <li><strong>Emit</strong> — <code class="code">stele emit</code> renders the router regions into
-      AGENTS.md, the transpose indexes, and the shim. Anything outside a marker region stays
-      yours.</li>
-    <li><strong>Commit</strong> — the AGENTS.md files, the lock, the indexes. The lock is the
-      canonical graph: queries and CI read it and never re-derive it. Paths the engine should never
-      scan go in a root <code class="code">.steleignore</code>, gitignore syntax.</li>
-    <li><strong>Enforce</strong> — CI checks out full history (freshness walks blame), then runs
-      <code class="code">stele check</code> followed by <code class="code">stele emit --check</code>.
-      CI never runs <code class="code">stele build</code> — that would launder staleness.</li>
-    <li><strong>Query</strong> — agents and humans read the graph instead of grepping docs, over the
-      CLI or MCP.</li>
-  </ol>
-  <pre class="snippet">stele init                     <span class="snippet-note"># scaffold nodes</span>
-stele build &amp;&amp; stele emit      <span class="snippet-note"># compile the lock, render the files</span>
-stele check                    <span class="snippet-note"># six assertion classes, exit 1 on violations</span>
-stele emit --check             <span class="snippet-note"># committed files vs what the lock renders</span></pre>
-  <pre class="snippet"><span class="snippet-note"># the CI gate</span>
-- uses: actions/checkout@v7
-  with:
-    fetch-depth: 0        <span class="snippet-note"># full history — freshness checks use blame</span>
-- run: curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.3.0/scripts/install.sh | bash -s v0.3.0
-- run: ~/.local/bin/stele check
-- run: ~/.local/bin/stele emit --check</pre>
+  <ul class="stack claims" role="list">
+    <li data-rung="files"><strong>files</strong> — emitted AGENTS.md files are complete,
+      standard-compliant markdown: every harness that reads AGENTS.md gets the whole graph with zero
+      tooling.</li>
+    <li data-rung="cli"><strong>CLI</strong> — <code class="code">stele</code> adds verification and
+      lazy navigation: the query verbs read the committed lock, and <code class="code">check</code>
+      holds the graph to the code.</li>
+    <li data-rung="mcp"><strong>MCP</strong> — <code class="code">stele serve</code> speaks JSON-RPC 2.0
+      over stdio and exposes the query verbs and <code class="code">check</code> as tools, each with a
+      CLI equivalent.</li>
+  </ul>
 </section>
 
 <section class="docs-section" id="notation" data-component="notation">
   <header>
     <h2 class="h2">Notation</h2>
-    <p class="docs-note">0.3.0's glyph notation: four glyphs plus an ASCII region marker, one
-      grammar. A glyph token is the glyph, one ASCII space, the payload — the same bytes in a
-      comment, in <code class="code">anchor:</code> and in <code class="code">decided_by:</code>, so a
-      node file quotes the code verbatim.</p>
+    <p class="docs-note">Four glyphs plus an ASCII region marker, one grammar. A glyph token is the
+      glyph, one ASCII space, the payload — the same bytes in a comment, in
+      <code class="code">anchor:</code> and in <code class="code">decided_by:</code>, so a node file
+      quotes the code verbatim.</p>
   </header>
   <div class="table-wrap">
     <table data-table>
       <thead><tr><th>slot</th><th>token</th></tr></thead>
       <tbody>
-        <tr><td class="table-mono">landmark</td><td><code class="code">// ※ refund-cap</code></td></tr>
-        <tr><td class="table-mono">claim</td><td><code class="code">// ⊨ billing/refund-cap</code></td></tr>
-        <tr><td class="table-mono">anchor:</td><td><code class="code">※ refund-cap</code></td></tr>
+        <tr><td class="table-mono">landmark</td><td><code class="code">// ※ refund-cap</code> — survives renames and moves</td></tr>
+        <tr><td class="table-mono">claim</td><td><code class="code">// ⊨ billing/refund-cap</code> — binds a code region back to a declared claim</td></tr>
+        <tr><td class="table-mono">anchor:</td><td><code class="code">※ refund-cap</code>, or <code class="code">path#symbol</code> for a definition or markdown heading</td></tr>
         <tr><td class="table-mono">decided_by</td><td><code class="code">§ 0007</code> — resolves against the repo's ADR directory</td></tr>
         <tr><td class="table-mono">region</td><td><code class="code">&lt;!-- @stele [name] --&gt;</code> … <code class="code">&lt;!-- @end --&gt;</code> — name defaults to <code class="code">router</code>; one per file, no nesting</td></tr>
       </tbody>
@@ -190,20 +198,15 @@ stele emit --check             <span class="snippet-note"># committed files vs w
     <li><strong><code class="code">✻</code> is reserved for human notes</strong>, and CLI addresses stay
       ASCII: <code class="code">stele blame billing/refund-cap</code> — no glyph is ever typed into a
       shell.</li>
-    <li><strong>upgrading from 0.2 is a hard cut</strong> — a version-1 lock fails every verb with
-      <code class="code">run stele migrate, then stele build</code>. <code class="code">stele migrate</code>
-      rewrites the old <code class="code">stele:</code> grammar in place over build's scan scope,
-      idempotently; there is no dual-read. A 0.3.x version-2 lock carries no node
-      <code class="code">source</code> and fails with <code class="code">run stele build</code>.</li>
   </ul>
 </section>
 
 <section class="docs-section" id="assertions" data-component="assertions">
   <header>
     <h2 class="h2">The assertion suite</h2>
-    <p class="docs-note">Six classes over lock vs. code. <code class="code">stele check</code> exits
-      nonzero with findings; <code class="code">--only &lt;class&gt;</code> narrows it,
-      <code class="code">--run-commands</code> actually executes documented commands,
+    <p class="docs-note">Six classes over lock vs. code. <code class="code">stele check</code> exits 1
+      with findings; <code class="code">--only &lt;class&gt;</code> narrows it,
+      <code class="code">--run-commands</code> executes documented commands,
       <code class="code">--freeze</code> accepts the current structure as the baseline, and
       <code class="code">--json</code> gives the machine envelope.</p>
   </header>
@@ -220,92 +223,64 @@ stele emit --check             <span class="snippet-note"># committed files vs w
       </tbody>
     </table>
   </div>
-  <p class="docs-note plan-note-after"><code class="code">stele emit --check</code> is the
-    seventh gate in practice: it fails when committed AGENTS.md files diverge from what the lock
-    would render.</p>
+  <p class="docs-note plan-note-after"><code class="code">stele emit --check</code> is the seventh gate:
+    it fails when committed AGENTS.md files diverge from what the lock renders.</p>
 </section>
 
 <section class="docs-section" id="query" data-component="query">
   <header>
     <h2 class="h2">Query surface</h2>
     <p class="docs-note">Plain subcommands and flags — no query grammar. The cross-cutting queries
-      are the capability nested files cannot provide at any size: the transpose of the whole graph,
+      are what nested files cannot provide at any size: the transpose of the whole graph,
       materialized from one lock.</p>
   </header>
   <pre class="snippet">stele root                                  <span class="snippet-note"># the system node — start here</span>
-stele unfold payments --depth 2             <span class="snippet-note"># a node with its neighbours, two hops out</span>
+stele unfold payments --depth 2             <span class="snippet-note"># a node and its edges, two hops out</span>
 stele invariants --touching src/charge.rs   <span class="snippet-note"># claims governing the file you're editing</span>
 stele hazards                               <span class="snippet-note"># every active hazard</span>
 stele nodes --kind container                <span class="snippet-note"># the graph by kind</span>
 stele blame payments/idempotent-charges     <span class="snippet-note"># provenance of one claim</span></pre>
-  <p class="docs-note plan-note-after">For MCP-capable harnesses,
-    <code class="code">stele serve</code> exposes the same read verbs as tools:</p>
-  <pre class="snippet">{ "mcpServers": { "stele": { "command": "stele", "args": ["serve"] } } }</pre>
 </section>
 
 <section class="docs-section" id="undercover" data-component="undercover">
   <header>
     <h2 class="h2">Undercover mode</h2>
-    <p class="docs-note">v0.2.0's headline. When you're the only stele user on a shared repo — a
-      work, upstream, or open-source checkout whose collaborators must never see a stele artifact —
-      run the graph privately.</p>
+    <p class="docs-note">For the only stele user on a shared repo whose collaborators must never see a
+      stele artifact: <code class="code">stele init --undercover</code> runs the graph privately. The
+      layout is in <a class="link" href="guide.html#undercover-mode">the guide</a>.</p>
   </header>
-  <pre class="snippet">stele init --undercover</pre>
   <ul class="stack claims" role="list">
     <li data-undercover="home"><strong>the graph home is the parent of the git common dir</strong> —
-      the repo root in a normal checkout, the shared bare root in a grove layout, so every linked
-      worktree reads the same private graph and it survives worktree churn.</li>
-    <li data-undercover="overlay"><strong>node sources live in an untracked overlay</strong> —
-      <code class="code">&lt;home&gt;/.stele/tree/&lt;dir&gt;/AGENTS.md</code>, mirroring tree paths,
-      alongside the private lock and transpose indexes.</li>
-    <li data-undercover="shim"><strong>one materialized file</strong> —
-      <code class="code">CLAUDE.local.md</code>, a relative <code class="code">@</code>-import of the
-      overlay root that Claude Code auto-loads. Analogous to any other
-      <code class="code">.local</code> file: yours, never committed.</li>
-    <li data-undercover="clean"><strong>git status stays clean</strong> — a managed block in the
-      common dir's <code class="code">info/exclude</code> hides the private paths. Only the marker's
-      presence selects the mode; without it every command is byte-for-byte normal.</li>
+      every linked worktree reads the same private graph, and it survives worktree churn.</li>
+    <li data-undercover="clean"><strong>nothing is tracked</strong> — node sources live in an
+      untracked overlay beside the private lock, the one materialized file is
+      <code class="code">CLAUDE.local.md</code>, and a managed <code class="code">info/exclude</code>
+      block keeps <code class="code">git status</code> clean. Without the marker every command is
+      byte-for-byte normal.</li>
     <li data-undercover="ladder"><strong>the ladder trades its files rung for invisibility</strong> —
-      no CI story, because nothing is committed for a pipeline to gate;
-      <code class="code">stele check</code> is yours to run locally, and your surface is CLI → MCP
-      plus the shim.</li>
+      nothing is committed for CI to gate, so <code class="code">stele check</code> runs locally and
+      the surface is CLI → MCP plus the shim.</li>
   </ul>
-</section>
-
-<section class="docs-section" id="gate-spans" data-component="gate-spans">
-  <header>
-    <h2 class="h2">Gate spans</h2>
-    <p class="docs-note">Every run of <code class="code">mise run check</code> is one OpenTelemetry trace through
-      <code class="code">floodgate span</code>: a <code class="code">check</code> span with each step nested under it
-      (<code class="code">fmt</code>, <code class="code">clippy</code>, <code class="code">build</code>,
-      <code class="code">stele.check</code>, <code class="code">stele.emit</code>, <code class="code">test</code>), so
-      floodgate's page shows which steps cost the time and CPU.</p>
-  </header>
-  <p class="docs-note">A step is wrapped in <code class="code">mise run span -- &lt;name&gt; [--attr k=v]… -- &lt;cmd…&gt;</code>
-    (<code class="code">.mise/tasks/span</code>): it execs <code class="code">floodgate span</code> when
-    <code class="code">floodgate</code> is on PATH, else the command after the second <code class="code">--</code>, so
-    a machine without floodgate, CI included, gates as before. <code class="code">check</code> wraps
-    <code class="code">check:steps</code>, whose four parts still run in parallel; to add a step, wrap it the same way
-    inside its <code class="code">check:*</code> task, since a step left bare is time no span explains.</p>
 </section>
 
 <section class="docs-section" id="plan" data-component="plan">
   <header>
     <h2 class="h2">Next</h2>
-    <p class="docs-note">What the next shift does first. <code class="code">shift brief</code> reads this list, and a landing that changes it edits it here.</p>
+    <p class="docs-note">Unbuilt, first first. <code class="code">shift brief</code> reads this list,
+      and a landing that changes it edits it here.</p>
   </header>
   <ul class="stack" role="list" id="next">
-    <li>Lock version 3 is on trunk unreleased: a v0.3.0-pinned CI rejects a v3 lock, and both builds report <code class="code">stele 0.3.0</code>. The 0.4.0 release (version bump, GUIDE's CI pin, tag) waits on the owner's thread <code class="code">decision:jgeschwendt/stele:release-0.4.0</code>.</li>
-    <li>Approved, not yet built: canonical symlink containment (<code class="code">01e0602d</code>). The merge-base watermark (<code class="code">0cf49c93</code>) was built and reverted: on a branch it misnames the staling commit and leaves a re-verified parser-less claim red; the revised options wait on that thread.</li>
+    <li>Lock version 3 is on trunk unreleased: a v0.3.0-pinned CI rejects a v3 lock, and both builds report <code class="code">stele 0.3.0</code>. The 0.4.0 release (version bump, the guide's CI pin, tag) waits on the owner's thread <code class="code">decision:jgeschwendt/stele:release-0.4.0</code>.</li>
+    <li>Canonical symlink containment (<code class="code">01e0602d</code>) is approved. The merge-base watermark (<code class="code">0cf49c93</code>) waits on revised options: stamping the merge-base on a branch misnames the staling commit and leaves a re-verified parser-less claim red.</li>
     <li>Extractors: imports from Python packages outside the repo root and a Rust crate whose <code class="code">src/</code> another node owns; a fully qualified <code class="code">b_core::g()</code> with no <code class="code">use</code>; a PEP 420 namespace package (no <code class="code">__init__.py</code>) and <code class="code">from pkg import submodule</code>, which resolve to no module; TS <code class="code">export import x = require("…")</code>, which the bundled grammar parses as an error.</li>
-    <li>Liveness false errors: <code class="code">cargo +nightly fmt</code>, <code class="code">cargo --locked test</code>, <code class="code">npm run -s build</code>, mix tasks from deps such as <code class="code">phx.server</code>, commands after a newline, and subshells, <code class="code">!</code> and <code class="code">if</code>/<code class="code">for</code>/<code class="code">while</code>. A first attempt was reverted (e8fa9d5): a <code class="code">{:</code> test for "declares deps" also matched the stock <code class="code">mix new</code> comment, and splitting on newlines broke heredocs and comment lines. The fix needs a tokenizer that understands heredocs, <code class="code">#</code> comments and <code class="code">\</code> continuations, flags that take a value, and an owner decision on how lenient dep tasks should be.</li>
+    <li>Liveness false errors: <code class="code">cargo +nightly fmt</code>, <code class="code">cargo --locked test</code>, <code class="code">npm run -s build</code>, mix tasks from deps such as <code class="code">phx.server</code>, commands after a newline, and subshells, <code class="code">!</code> and <code class="code">if</code>/<code class="code">for</code>/<code class="code">while</code>. The fix needs a tokenizer that understands heredocs, <code class="code">#</code> comments and <code class="code">\</code> continuations and flags that take a value, a "declares deps" test the stock <code class="code">mix new</code> comment does not match, and an owner decision on how lenient dep tasks should be.</li>
     <li>A lock built on an unborn HEAD stamps every claim <code class="code">verified: null</code>, and freshness skips a null watermark, so the greenfield flow (init, build, first commit) is never fresh-checked. Needs a call: re-stamp on the first build with a HEAD, or report null as a finding.</li>
     <li>A heading anchor below a node AGENTS.md's generated region records its on-disk line, so an <code class="code">emit</code> that resizes the region stales the lock just built (build → emit → commit, then <code class="code">check</code> exit 2). Needs a call: stamp heading anchors region-independently (the lock's <code class="code">file:line</code> then stops matching the file), or have <code class="code">emit</code> re-stamp.</li>
     <li>A parser-less claim's churn count starts at the build's HEAD, so the commit that carries the re-verified edit counts against its own watermark: with <code class="code">churn_threshold = 0</code> the edit → build → commit flow always ends red, and every leash is effectively N−1. Needs a call: stamp the file's blob and count only commits that change it, or document the off-by-one.</li>
-  <li>The Linux release is a glibc-linked binary, but the page, <code class="code">install.sh</code> and <code class="code">release.yaml</code> say "one static executable". Needs a call: build <code class="code">*-linux-musl</code>, or reword.</li>
-  <li>Tracked-only reads the spec's §2.4 scope implies but the engine skips: a <code class="code">&lt;path&gt;#&lt;symbol&gt;</code> anchor into an untracked or gitignored file resolves, and an untracked <code class="code">.steleignore</code> applies. A byte-exact <code class="code">git ls-files</code> gate was reverted (it broke submodule anchors, <code class="code">./src/m.rs#f</code> spellings, and undercover mode, which never commits its <code class="code">.steleignore</code>); a redo folds the path, counts gitlinks, and exempts undercover.</li>
-  <li>CommonMark context the markdown scanners still miss: a <code class="code">#</code> line in indented code reads as a heading (a 4-space guard was reverted: it broke list-nested headings), headings and fences inside <code class="code">&lt;!-- --&gt;</code> count in heading resolution, <code class="code">migrate</code> rewrites a list-nested legacy marker sample and misses a multi-line flow <code class="code">decided_by: [</code> list.</li>
-  <li><code class="code">--run-commands</code> has no timeout, so a background child holding the pipe hangs <code class="code">check</code>. This needs a SPEC knob first.</li>
+    <li>The Linux release is a glibc-linked binary, but <code class="code">install.sh</code>, <code class="code">release.sh</code> and <code class="code">release.yaml</code> say "one static executable". Needs a call: build <code class="code">*-linux-musl</code>, or reword.</li>
+    <li>Tracked-only reads the spec's §2.4 scope implies but the engine skips: a <code class="code">&lt;path&gt;#&lt;symbol&gt;</code> anchor into an untracked or gitignored file resolves, and an untracked <code class="code">.steleignore</code> applies. The gate must fold the path, count gitlinks, and exempt undercover mode, which never commits its <code class="code">.steleignore</code>: a byte-exact <code class="code">git ls-files</code> match breaks submodule anchors and <code class="code">./src/m.rs#f</code> spellings.</li>
+    <li>CommonMark context the markdown scanners miss: a <code class="code">#</code> line in indented code reads as a heading (a 4-space guard alone breaks list-nested headings), headings and fences inside <code class="code">&lt;!-- --&gt;</code> count in heading resolution, <code class="code">migrate</code> rewrites a list-nested legacy marker sample and misses a multi-line flow <code class="code">decided_by: [</code> list.</li>
+    <li><code class="code">--run-commands</code> has no timeout, so a background child holding the pipe hangs <code class="code">check</code>. This needs a SPEC knob first.</li>
     <li>An edge case the spec leaves open: <code class="code">anchor: refund-cap</code> (no <code class="code">※</code>, no <code class="code">#</code>) builds clean, then <code class="code">check</code> reports <code class="code">0 definitions of ""</code>.</li>
   </ul>
 </section>
@@ -313,26 +288,21 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
 <section class="docs-section" id="artifacts" data-component="artifacts">
   <header>
     <h2 class="h2">Artifacts</h2>
-    <p class="docs-note">The repository carries the whole design; this page is a summary of the first
-      two.</p>
   </header>
   <div class="table-wrap">
     <table data-table>
       <thead><tr><th>artifact</th><th>what it is</th></tr></thead>
       <tbody>
-        <tr data-artifact="guide"><td class="table-mono"><a class="link" href="guide.html">docs/guide.html</a></td><td>the adoption path — install, scaffold, anchor, build, enforce, query, undercover</td></tr>
-        <tr data-artifact="spec"><td class="table-mono"><a class="link" href="spec.html">docs/spec.html</a></td><td>the contract — model, sources, assertion suite, query surface, process contract</td></tr>
+        <tr data-artifact="claims"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/claims.md">research/claims.md</a></td><td>the claim ledger — every <code class="code">[Cn]</code> citation in the spec resolves here</td></tr>
         <tr data-artifact="example"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a></td><td>worked example on a fictional monorepo: every artifact, an agent session with token accounting, a CI failure gallery</td></tr>
-        <tr data-artifact="claims"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/claims.md">research/claims.md</a></td><td>the claim ledger C1–C26 — every <code class="code">[Cn]</code> citation in the SPEC resolves here</td></tr>
         <tr data-artifact="findings"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/tree/main/research/findings">research/findings/</a></td><td>primary-source research notes, including the prior-art sweep that positions the design</td></tr>
-        <tr data-artifact="report"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a></td><td>the evidence base — cited survey the design decisions trace to</td></tr>
-        <tr data-artifact="wild-ideas"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/wild-ideas.md">research/wild-ideas.md</a></td><td>the ideation corpus the design was selected from — three visions; v2 extension points derive from it</td></tr>
-        <tr data-artifact="repo"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele">jgeschwendt/stele</a></td><td>the engine — a Rust single binary, self-hosting on its own graph</td></tr>
+        <tr data-artifact="report"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a></td><td>the evidence base — the cited survey the design decisions trace to</td></tr>
+        <tr data-artifact="wild-ideas"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/wild-ideas.md">research/wild-ideas.md</a></td><td>the ideation corpus the design is selected from; the spec's extension points derive from it</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="docs-foot">stele v0.3.0 · SPEC Draft 0.10 · <a class="link" href="spec.html">the spec</a> and
-    <a class="link" href="guide.html">the guide</a> are the contract ·
+  <p class="docs-foot">stele v0.3.0 · SPEC Draft 0.10 ·
+    <a class="link" href="https://github.com/jgeschwendt/stele">jgeschwendt/stele</a> ·
     <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/LICENSE.md">PolyForm Noncommercial 1.0.0</a>;
     commercial use needs a separate license.</p>
 </section>

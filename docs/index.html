@@ -119,6 +119,7 @@
     <a class="pill" href="#assertions">assertion suite</a>
     <a class="pill" href="#query">query surface</a>
     <a class="pill" href="#undercover">undercover mode</a>
+    <a class="pill" href="#gate-spans">gate spans</a>
     <a class="pill" href="#plan">next</a>
     <a class="pill" href="#artifacts">artifacts</a>
     <a class="pill" href="guide.html">guide</a>
@@ -261,6 +262,23 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
       nothing is committed for CI to gate, so <code class="code">stele check</code> runs locally and
       the surface is CLI → MCP plus the shim.</li>
   </ul>
+</section>
+
+<section class="docs-section" id="gate-spans" data-component="gate-spans">
+  <header>
+    <h2 class="h2">Gate spans</h2>
+    <p class="docs-note">Every run of <code class="code">mise run check</code> is one OpenTelemetry trace through
+      <code class="code">floodgate span</code>: a <code class="code">check</code> span with each step nested under it
+      (<code class="code">fmt</code>, <code class="code">clippy</code>, <code class="code">build</code>,
+      <code class="code">stele.check</code>, <code class="code">stele.emit</code>, <code class="code">test</code>), so
+      floodgate's page shows which steps cost the time and CPU.</p>
+  </header>
+  <p class="docs-note">A step is wrapped in <code class="code">mise run span -- &lt;name&gt; [--attr k=v]… -- &lt;cmd…&gt;</code>
+    (<code class="code">.mise/tasks/span</code>): it execs <code class="code">floodgate span</code> when
+    <code class="code">floodgate</code> is on PATH, else the command after the second <code class="code">--</code>, so
+    a machine without floodgate, CI included, gates as before. <code class="code">check</code> wraps
+    <code class="code">check:steps</code>, whose four parts run in parallel; to add a step, wrap it the same way
+    inside its <code class="code">check:*</code> task, since a step left bare is time no span explains.</p>
 </section>
 
 <section class="docs-section" id="plan" data-component="plan">

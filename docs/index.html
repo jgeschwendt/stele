@@ -107,7 +107,7 @@
   <p class="docs-flavor"><em>stele</em> /ˈstiːli/ — an inscribed standing stone that publicly declares
     the law. The territory is checked against it.</p>
   <div class="row">
-    <span class="badge badge-accent">v0.3.0 · glyph notation</span>
+    <span class="badge badge-accent">v0.4.0 · glyph notation</span>
     <span class="badge">SPEC Draft 0.10 — the contract</span>
     <span class="badge">self-hosting: this repo runs its own gate</span>
   </div>
@@ -270,7 +270,6 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
       and a landing that changes it edits it here.</p>
   </header>
   <ul class="stack" role="list" id="next">
-    <li>Lock version 3 is on trunk unreleased: a v0.3.0-pinned CI rejects a v3 lock, and both builds report <code class="code">stele 0.3.0</code>. The 0.4.0 release (version bump, the guide's CI pin, tag) waits on the owner's thread <code class="code">decision:jgeschwendt/stele:release-0.4.0</code>.</li>
     <li>Canonical symlink containment (<code class="code">01e0602d</code>) is approved. The merge-base watermark (<code class="code">0cf49c93</code>) waits on revised options: stamping the merge-base on a branch misnames the staling commit and leaves a re-verified parser-less claim red.</li>
     <li>Extractors: imports from Python packages outside the repo root and a Rust crate whose <code class="code">src/</code> another node owns; a fully qualified <code class="code">b_core::g()</code> with no <code class="code">use</code>; a PEP 420 namespace package (no <code class="code">__init__.py</code>) and <code class="code">from pkg import submodule</code>, which resolve to no module; TS <code class="code">export import x = require("…")</code>, which the bundled grammar parses as an error.</li>
     <li>Liveness false errors: <code class="code">cargo +nightly fmt</code>, <code class="code">cargo --locked test</code>, <code class="code">npm run -s build</code>, mix tasks from deps such as <code class="code">phx.server</code>, commands after a newline, and subshells, <code class="code">!</code> and <code class="code">if</code>/<code class="code">for</code>/<code class="code">while</code>. The fix needs a tokenizer that understands heredocs, <code class="code">#</code> comments and <code class="code">\</code> continuations and flags that take a value, a "declares deps" test the stock <code class="code">mix new</code> comment does not match, and an owner decision on how lenient dep tasks should be.</li>
@@ -301,7 +300,7 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
       </tbody>
     </table>
   </div>
-  <p class="docs-foot">stele v0.3.0 · SPEC Draft 0.10 ·
+  <p class="docs-foot">stele v0.4.0 · SPEC Draft 0.10 ·
     <a class="link" href="https://github.com/jgeschwendt/stele">jgeschwendt/stele</a> ·
     <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/LICENSE.md">PolyForm Noncommercial 1.0.0</a>;
     commercial use needs a separate license.</p>

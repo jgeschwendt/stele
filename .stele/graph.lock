@@ -25,7 +25,7 @@
           "text": "every [Cn] citation must stay licensed by research/claims.md's status for that claim — never state a `reported` claim as settled fact",
           "verified": {
             "digest": null,
-            "sha": "6f6f18a948b03850df775b52ef51854dbe4f9c3a"
+            "sha": "69e7ea96bcb76917dd0461889734b991334138a9"
           }
         },
         {
@@ -37,7 +37,7 @@
           "text": "docs/spec.html outranks everything here — code and examples conform to it; changing behavior means revising the spec (and its decision log) first",
           "verified": {
             "digest": null,
-            "sha": "6f6f18a948b03850df775b52ef51854dbe4f9c3a"
+            "sha": "69e7ea96bcb76917dd0461889734b991334138a9"
           }
         }
       ],

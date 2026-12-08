@@ -5,3 +5,63 @@
 .plan-note-after {
   margin-top: 1.25rem;
 }
+
+/* the authored-vs-extracted figure: one inline SVG drawn at 1:1 (width = viewBox
+   width, so 1 unit = 1px); under its width it scrolls inside its own frame */
+.flow {
+  overflow-x: auto;
+}
+
+.flow svg {
+  display: block;
+  max-width: none;
+}
+
+.flow text {
+  fill: var(--ui-fg);
+  font-family: var(--ui-font-sans);
+  font-size: 14px;
+}
+
+.flow .box {
+  fill: var(--ui-surface);
+  rx: var(--ui-radius-lg);
+  stroke: var(--ui-border);
+}
+
+.flow .head {
+  fill: var(--ui-fg-muted);
+}
+
+.flow .key {
+  fill: var(--ui-accent);
+  rx: var(--ui-radius-lg);
+}
+
+.flow .lane,
+.flow .meta,
+.flow .wire-label {
+  fill: var(--ui-fg-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+}
+
+.flow .name {
+  font-family: var(--ui-font-mono);
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+}
+
+.flow .on-key {
+  fill: var(--ui-accent-fg);
+}
+
+.flow .wire {
+  fill: none;
+  stroke: var(--ui-fg-muted);
+  stroke-width: 1.5;
+}
+
+.flow .wire-label {
+  text-anchor: middle;
+}

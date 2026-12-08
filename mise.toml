@@ -33,7 +33,3 @@ description = "the steps of check, one span each"
 
 [tasks."check:test"]
 run = "mise run span -- test -- cargo test"
-
-[tasks.figures]
-description = "Render docs/figures/*.png from the Claude Design canvas source"
-run = "docs/figures/export.sh"

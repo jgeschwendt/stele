@@ -118,7 +118,6 @@
     <a class="pill" href="#notation">notation</a>
     <a class="pill" href="#assertions">assertion suite</a>
     <a class="pill" href="#query">query surface</a>
-    <a class="pill" href="#undercover">undercover mode</a>
     <a class="pill" href="#gate-spans">gate spans</a>
     <a class="pill" href="#plan">next</a>
     <a class="pill" href="#artifacts">artifacts</a>
@@ -130,25 +129,22 @@
 <section class="docs-section" id="why" data-component="why">
   <header>
     <h2 class="h2">Why</h2>
-    <p class="docs-note">The full argument, with citations, is
-      <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a>.</p>
   </header>
-  <p>Measured evidence says coding agents don't benefit from prose overviews of a codebase — even
-    human-written ones — and are harmed by stale or redundant context. What transmits value:
-    concrete tooling commands, non-derivable invariants and hazards, and navigation structure
-    delivered lazily at the point of relevance. Existing tools either <em>generate</em> docs from
-    code (unverified, drifting) or <em>check</em> declared architecture forward-only (never coupled to
-    the docs agents read). stele occupies the intersection: the docs are a typed, queryable graph
-    compiled from authored intent and verified against the code in CI, both directions — and they
-    degrade to plain markdown any harness can read.</p>
+  <p><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">Measured evidence</a>
+    says coding agents don't benefit from prose overviews of a codebase — even human-written ones —
+    and are harmed by stale or redundant context. What transmits value: concrete tooling commands,
+    non-derivable invariants and hazards, and navigation structure delivered lazily at the point of
+    relevance. Existing tools either <em>generate</em> docs from code (unverified, drifting) or
+    <em>check</em> declared architecture forward-only (never coupled to the docs agents read). stele
+    does both, on the docs agents read.</p>
 </section>
 
 <section class="docs-section" id="install" data-component="install">
   <header>
     <h2 class="h2">Install</h2>
-    <p class="docs-note">One executable. The installer resolves a release, verifies the sha256, and
-      drops the binary in <code class="code">~/.local/bin</code>; pinning, prereleases, building from
-      source and the rest of the adoption path are in <a class="link" href="guide.html">the guide</a>.</p>
+    <p class="docs-note">One executable: the installer resolves a release and verifies its sha256.
+      Pinning, prereleases, source builds and the adoption path are in
+      <a class="link" href="guide.html">the guide</a>.</p>
   </header>
   <pre class="snippet">curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash</pre>
 </section>
@@ -160,23 +156,25 @@
       becomes a reading dependency, since every answer is derivable from the files.</p>
   </header>
   <ul class="stack claims" role="list">
-    <li data-rung="files"><strong>files</strong> — emitted AGENTS.md files are complete,
-      standard-compliant markdown: every harness that reads AGENTS.md gets the whole graph with zero
-      tooling.</li>
-    <li data-rung="cli"><strong>CLI</strong> — <code class="code">stele</code> adds verification and
-      lazy navigation: the query verbs read the committed lock, and <code class="code">check</code>
-      holds the graph to the code.</li>
-    <li data-rung="mcp"><strong>MCP</strong> — <code class="code">stele serve</code> speaks JSON-RPC 2.0
-      over stdio and exposes the query verbs and <code class="code">check</code> as tools, each with a
-      CLI equivalent.</li>
+    <li><strong>files</strong> — emitted AGENTS.md files are complete, standard-compliant
+      markdown.</li>
+    <li><strong>CLI</strong> — <code class="code">stele</code> adds verification and lazy navigation:
+      the query verbs read the committed lock, and <code class="code">check</code> holds the graph to
+      the code.</li>
+    <li><strong>MCP</strong> — <code class="code">stele serve</code> speaks JSON-RPC 2.0 over stdio and
+      exposes the query verbs and <code class="code">check</code> as tools, each with a CLI
+      equivalent.</li>
+    <li id="undercover"><strong>undercover</strong> — <code class="code">stele init --undercover</code>
+      trades the files rung for invisibility, for the only stele user on a shared repo:
+      <a class="link" href="guide.html#undercover-mode">the guide</a> has the layout.</li>
   </ul>
 </section>
 
 <section class="docs-section" id="notation" data-component="notation">
   <header>
     <h2 class="h2">Notation</h2>
-    <p class="docs-note">Four glyphs plus an ASCII region marker, one grammar. A glyph token is the
-      glyph, one ASCII space, the payload — the same bytes in a comment, in
+    <p class="docs-note">Four glyphs and an ASCII region marker. A glyph token is the glyph, one
+      ASCII space, the payload — the same bytes in a comment, in
       <code class="code">anchor:</code> and in <code class="code">decided_by:</code>, so a node file
       quotes the code verbatim.</p>
   </header>
@@ -194,11 +192,10 @@
   </div>
   <ul class="stack claims" role="list">
     <li><strong>a non-matching glyph is prose</strong> — <code class="code">※</code> is a common
-      annotation mark in CJK comments, so <code class="code">※ 注意</code> is silently ignored, never
-      an error; a typo in a landmark a node references still fails referentially.</li>
+      annotation mark in CJK comments, so <code class="code">※ 注意</code> is ignored, never an error;
+      a typo in a landmark a node references still fails referentially.</li>
     <li><strong><code class="code">✻</code> is reserved for human notes</strong>, and CLI addresses stay
-      ASCII: <code class="code">stele blame billing/refund-cap</code> — no glyph is ever typed into a
-      shell.</li>
+      ASCII: <code class="code">stele blame billing/refund-cap</code>.</li>
   </ul>
 </section>
 
@@ -215,12 +212,12 @@
     <table data-table>
       <thead><tr><th>class</th><th>catches</th></tr></thead>
       <tbody>
-        <tr data-class="referential"><td class="table-mono">referential</td><td>anchors pointing at symbols, landmarks, or files that no longer exist</td></tr>
-        <tr data-class="structural"><td class="table-mono">structural</td><td>declared dependencies the code doesn't have — and code dependencies never declared</td></tr>
-        <tr data-class="exhaustiveness"><td class="table-mono">exhaustiveness</td><td>directories no node covers — unrouted context an agent can't navigate to</td></tr>
-        <tr data-class="budget"><td class="table-mono">budget</td><td>node docs exceeding their token budget</td></tr>
-        <tr data-class="freshness"><td class="table-mono">freshness</td><td>anchored code changed since the claim was last verified (<code class="code">stele blame &lt;node&gt;/&lt;slug&gt;</code> shows who and when)</td></tr>
-        <tr data-class="liveness"><td class="table-mono">liveness</td><td>documented <code class="code">commands:</code> that no longer resolve or run</td></tr>
+        <tr><td class="table-mono">referential</td><td>anchors pointing at symbols, landmarks, or files that no longer exist</td></tr>
+        <tr><td class="table-mono">structural</td><td>declared dependencies the code doesn't have — and code dependencies never declared</td></tr>
+        <tr><td class="table-mono">exhaustiveness</td><td>directories no node covers — unrouted context an agent can't navigate to</td></tr>
+        <tr><td class="table-mono">budget</td><td>node docs exceeding their token budget</td></tr>
+        <tr><td class="table-mono">freshness</td><td>anchored code changed since the claim was last verified (<code class="code">stele blame &lt;node&gt;/&lt;slug&gt;</code> shows who and when)</td></tr>
+        <tr><td class="table-mono">liveness</td><td>documented <code class="code">commands:</code> that no longer resolve or run</td></tr>
       </tbody>
     </table>
   </div>
@@ -231,9 +228,8 @@
 <section class="docs-section" id="query" data-component="query">
   <header>
     <h2 class="h2">Query surface</h2>
-    <p class="docs-note">Plain subcommands and flags — no query grammar. The cross-cutting queries
-      are what nested files cannot provide at any size: the transpose of the whole graph,
-      materialized from one lock.</p>
+    <p class="docs-note">Subcommands and flags, no query grammar. The cross-cutting queries are what
+      nested files cannot provide at any size: the transpose of the whole graph, from one lock.</p>
   </header>
   <pre class="snippet">stele root                                  <span class="snippet-note"># the system node — start here</span>
 stele unfold payments --depth 2             <span class="snippet-note"># a node and its edges, two hops out</span>
@@ -243,31 +239,10 @@ stele nodes --kind container                <span class="snippet-note"># the gra
 stele blame payments/idempotent-charges     <span class="snippet-note"># provenance of one claim</span></pre>
 </section>
 
-<section class="docs-section" id="undercover" data-component="undercover">
-  <header>
-    <h2 class="h2">Undercover mode</h2>
-    <p class="docs-note">For the only stele user on a shared repo whose collaborators must never see a
-      stele artifact: <code class="code">stele init --undercover</code> runs the graph privately. The
-      layout is in <a class="link" href="guide.html#undercover-mode">the guide</a>.</p>
-  </header>
-  <ul class="stack claims" role="list">
-    <li data-undercover="home"><strong>the graph home is the parent of the git common dir</strong> —
-      every linked worktree reads the same private graph, and it survives worktree churn.</li>
-    <li data-undercover="clean"><strong>nothing is tracked</strong> — node sources live in an
-      untracked overlay beside the private lock, the one materialized file is
-      <code class="code">CLAUDE.local.md</code>, and a managed <code class="code">info/exclude</code>
-      block keeps <code class="code">git status</code> clean. Without the marker every command is
-      byte-for-byte normal.</li>
-    <li data-undercover="ladder"><strong>the ladder trades its files rung for invisibility</strong> —
-      nothing is committed for CI to gate, so <code class="code">stele check</code> runs locally and
-      the surface is CLI → MCP plus the shim.</li>
-  </ul>
-</section>
-
 <section class="docs-section" id="gate-spans" data-component="gate-spans">
   <header>
     <h2 class="h2">Gate spans</h2>
-    <p class="docs-note">Every run of <code class="code">mise run check</code> is one OpenTelemetry trace through
+    <p class="docs-note">Every <code class="code">mise run check</code> is one OpenTelemetry trace through
       <code class="code">floodgate span</code>: a <code class="code">check</code> span with each step nested under it
       (<code class="code">fmt</code>, <code class="code">clippy</code>, <code class="code">build</code>,
       <code class="code">stele.check</code>, <code class="code">stele.emit</code>, <code class="code">test</code>), so
@@ -310,15 +285,15 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
     <table data-table>
       <thead><tr><th>artifact</th><th>what it is</th></tr></thead>
       <tbody>
-        <tr data-artifact="claims"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/claims.md">research/claims.md</a></td><td>the claim ledger — every <code class="code">[Cn]</code> citation in the spec resolves here</td></tr>
-        <tr data-artifact="example"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a></td><td>worked example on a fictional monorepo: every artifact, an agent session with token accounting, a CI failure gallery</td></tr>
-        <tr data-artifact="findings"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/tree/main/research/findings">research/findings/</a></td><td>primary-source research notes, including the prior-art sweep that positions the design</td></tr>
-        <tr data-artifact="report"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a></td><td>the evidence base — the cited survey the design decisions trace to</td></tr>
-        <tr data-artifact="wild-ideas"><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/wild-ideas.md">research/wild-ideas.md</a></td><td>the ideation corpus the design is selected from; the spec's extension points derive from it</td></tr>
+        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/claims.md">research/claims.md</a></td><td>the claim ledger — every <code class="code">[Cn]</code> citation in the spec resolves here</td></tr>
+        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a></td><td>worked example on a fictional monorepo: every artifact, an agent session with token accounting, a CI failure gallery</td></tr>
+        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/tree/main/research/findings">research/findings/</a></td><td>primary-source research notes, including the prior-art sweep that positions the design</td></tr>
+        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a></td><td>the evidence base — the cited survey the design decisions trace to</td></tr>
+        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/wild-ideas.md">research/wild-ideas.md</a></td><td>the ideation corpus the design is selected from; the spec's extension points derive from it</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="docs-foot">stele v0.4.0 · SPEC Draft 0.10 ·
+  <p class="docs-foot">
     <a class="link" href="https://github.com/jgeschwendt/stele">jgeschwendt/stele</a> ·
     <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/LICENSE.md">PolyForm Noncommercial 1.0.0</a>;
     commercial use needs a separate license.</p>

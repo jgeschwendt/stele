@@ -41,8 +41,7 @@
 <main class="docs-shell" data-container>
 
 <header class="stack">
-  <p class="eyebrow">stele — guide</p>
-  <p class="lead docs-lead">From a bare repo to a CI-enforced agent-doc graph. Every rule behind it is in <a class="link" href="spec.html">the spec</a>; <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a> is a worked example.</p>
+  <p class="lead docs-lead">From a bare repo to a CI-enforced agent-doc graph. The rules are in <a class="link" href="spec.html">the spec</a>; <a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a> is a worked example.</p>
   <nav class="row docs-toc" aria-label="sections">
     <a class="pill" href="#install">install</a>
     <a class="pill" href="#scaffold">scaffold</a>
@@ -61,20 +60,16 @@
 <h2 class="h2">1 · Install</h2>
 </header>
 <div class="stack">
-<pre class="snippet"><code>curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash
-</code></pre>
+<pre class="snippet">curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash</pre>
 <p class="docs-note">Pin a version with <code class="code">… | bash -s v0.4.0</code>; prereleases with <code class="code">… | channel=canary bash</code>. The binary lands in <code class="code">~/.local/bin/stele</code>. From source: <code class="code">cargo install --git https://github.com/jgeschwendt/stele stele-cli</code>.</p>
 <h3 class="h3" id="install-upgrading-from-0-2">Upgrading from 0.2</h3>
 <p class="docs-note">A repo whose lock is <code class="code">version</code> 1 fails every verb until it is migrated (<a class="link" href="spec.html#sources-and-artifacts-lockfile">SPEC §3.2</a>, no dual-read) —</p>
-<pre class="snippet"><code>committed lock is version 1; this engine writes version 3. run stele migrate, then stele build
-</code></pre>
-<p class="docs-note">A 0.3.x <code class="code">version</code> 2 lock needs only <code class="code">stele build</code>.</p>
-<p class="docs-note">One pass, once per repo:</p>
-<pre class="snippet"><code>stele migrate   # rewrites the old notation in place, over build&#39;s scan scope; idempotent
+<pre class="snippet">committed lock is version 1; this engine writes version 3. run stele migrate, then stele build</pre>
+<p class="docs-note">A 0.3.x <code class="code">version</code> 2 lock needs only <code class="code">stele build</code>. Version 1 takes one pass, once per repo:</p>
+<pre class="snippet">stele migrate   # rewrites the old notation in place, over build&#39;s scan scope; idempotent
 git diff        # review it — migrate warns on a dirty tree rather than refusing
 stele build     # re-locks at version 3
-stele emit      # re-renders the regions with the new markers
-</code></pre>
+stele emit      # re-renders the regions with the new markers</pre>
 <p class="docs-note">Then commit the sources, the shims, <code class="code">.stele/graph.lock</code> and <code class="code">.stele/index/</code> together. A repo scaffolded at 0.3.0 or later never runs <code class="code">migrate</code>.</p>
 </div>
 </section>
@@ -85,10 +80,9 @@ stele emit      # re-renders the regions with the new markers
 </header>
 <div class="stack">
 <p class="docs-note">From the repo root (must be a git repository):</p>
-<pre class="snippet"><code>stele init
-</code></pre>
+<pre class="snippet">stele init</pre>
 <p class="docs-note">This scaffolds <code class="code">AGENTS.md</code> skeletons — a <code class="code">system</code> node at the root, <code class="code">container</code> nodes for candidate directories — and stages them. Each skeleton is a plain markdown file opening with a fenced <code class="code">stele</code> block:</p>
-<pre class="snippet"><code># payments
+<pre class="snippet"># payments
 
 ```stele
 kind: container
@@ -105,10 +99,9 @@ edges:
   decided_by: [§ 0007]
 ```
 
-&lt;!-- @stele --&gt;&lt;!-- @end --&gt;
-</code></pre>
-<p class="docs-note">Anything outside those two markers is yours — ordinary markdown, untouched by the engine. The empty region is what <code class="code">emit</code> fills in step 4; everything strictly between <code class="code">&lt;!-- @stele --&gt;</code> and <code class="code">&lt;!-- @end --&gt;</code> is engine-owned from then on.</p>
-<p class="docs-note">Fill in <code class="code">purpose</code> (what an agent can&#39;t derive from the tree), real <code class="code">commands</code>, and the claims worth enforcing. Delete skeletons for directories that don&#39;t deserve a node — shallow is fine; the graph should follow interface boundaries, not mirror the tree.</p>
+&lt;!-- @stele --&gt;&lt;!-- @end --&gt;</pre>
+<p class="docs-note"><code class="code">emit</code> fills the empty region in step 4 and owns everything strictly between <code class="code">&lt;!-- @stele --&gt;</code> and <code class="code">&lt;!-- @end --&gt;</code> from then on; anything outside the two markers is yours — ordinary markdown, untouched by the engine.</p>
+<p class="docs-note">Fill in <code class="code">purpose</code> (what an agent can&#39;t derive from the tree), real <code class="code">commands</code>, and the claims worth enforcing. Delete skeletons for directories that don&#39;t deserve a node — shallow is fine; the graph follows interface boundaries, not the tree.</p>
 </div>
 </section>
 
@@ -120,10 +113,10 @@ edges:
 <p class="docs-note">Every invariant or hazard needs an anchor tying it to code, one of:</p>
 <ul class="claims stack" role="list">
 <li id="anchor-your-claims-path-symbol"><strong><code class="code">path#symbol</code></strong> — a definition in that file (<code class="code">src/charge.rs#create_charge</code>), or a heading slug in a markdown file (<code class="code">research/claims.md#c1</code>).</li>
-<li id="anchor-your-claims-slug"><strong><code class="code">※ &lt;slug&gt;</code></strong> — a named landmark: put a <code class="code">// ※ &lt;slug&gt;</code> comment on the definition in the source file, in that language&#39;s native comment syntax. The <code class="code">anchor:</code> field quotes the comment verbatim — glyph, one space, slug — so one <code class="code">rg &#39;※ &#39;</code> finds declaration and reference alike. Survives renames and moves that <code class="code">path#symbol</code> doesn&#39;t.</li>
+<li id="anchor-your-claims-slug"><strong><code class="code">※ &lt;slug&gt;</code></strong> — a named landmark: put a <code class="code">// ※ &lt;slug&gt;</code> comment on the definition, in the language&#39;s native comment syntax. <code class="code">anchor:</code> quotes the comment verbatim, so one <code class="code">rg &#39;※ &#39;</code> finds declaration and reference alike. Survives renames and moves that <code class="code">path#symbol</code> doesn&#39;t.</li>
 </ul>
-<p class="docs-note">A <code class="code">⊨ &lt;node-id&gt;/&lt;slug&gt;</code> comment closes the loop the other way, binding a code region back to a declared claim. A <code class="code">※</code> or <code class="code">⊨</code> whose payload isn&#39;t a well-formed slug or address is prose and is silently ignored (<a class="link" href="spec.html#model-comment-anchor-grammar">SPEC §2.5</a>) — <code class="code">※</code> is an everyday annotation mark, so the scanner never errors on one. Decisions are referenced as <code class="code">decided_by: [§ 0007]</code>, resolved against the repo&#39;s ADR directory.</p>
-<p class="docs-note">Anchors are what make claims checkable: when the anchored code changes, the claim goes stale and CI says so.</p>
+<p class="docs-note">A <code class="code">⊨ &lt;node-id&gt;/&lt;slug&gt;</code> comment binds a code region back to a declared claim, and <code class="code">decided_by: [§ 0007]</code> references a decision. The tokens are tabled under <a class="link" href="index.html#notation">notation</a> and specified in <a class="link" href="spec.html#model-comment-anchor-grammar">SPEC §2.5</a>.</p>
+<p class="docs-note">When the anchored code changes, the claim goes stale and CI says so.</p>
 </div>
 </section>
 
@@ -132,11 +125,10 @@ edges:
 <h2 class="h2">4 · Build and commit</h2>
 </header>
 <div class="stack">
-<pre class="snippet"><code>stele build   # compiles authored sources → .stele/graph.lock (+ .stele/index/)
-stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` region, transpose indexes, the CLAUDE.md shims (root + one per nested node)
-</code></pre>
+<pre class="snippet">stele build   # compiles authored sources → .stele/graph.lock (+ .stele/index/)
+stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` region, transpose indexes, the CLAUDE.md shims (root + one per nested node)</pre>
 <p class="docs-note">Commit everything: the <code class="code">AGENTS.md</code> files, their <code class="code">CLAUDE.md</code> shims, <code class="code">.stele/graph.lock</code>, <code class="code">.stele/index/</code>. The lock is the canonical graph — queries and CI read it, never re-derive it.</p>
-<p class="docs-note"><code class="code">build</code> is the reconciliation point: it re-stamps each claim&#39;s <code class="code">verified</code> mark against the current code. Run it locally when you&#39;ve reviewed that a claim still holds; <strong>CI never runs <code class="code">stele build</code></strong> — that would launder staleness.</p>
+<p class="docs-note"><code class="code">build</code> re-stamps each claim&#39;s <code class="code">verified</code> mark against the current code, so run it locally once you&#39;ve reviewed that a claim still holds; <strong>CI never runs <code class="code">stele build</code></strong> — that would launder staleness.</p>
 <p class="docs-note">Paths the engine should never scan (fixtures, vendored trees) go in a <code class="code">.steleignore</code> at the root — gitignore syntax.</p>
 </div>
 </section>
@@ -146,7 +138,7 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
 <h2 class="h2">5 · Enforce in CI</h2>
 </header>
 <div class="stack">
-<pre class="snippet"><code>stele:
+<pre class="snippet">stele:
   runs-on: ubuntu-latest
   steps:
     - uses: actions/checkout@v7
@@ -154,9 +146,8 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
         fetch-depth: 0        # full history — freshness checks use blame
     - run: curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/v0.4.0/scripts/install.sh | bash -s v0.4.0
     - run: ~/.local/bin/stele check
-    - run: ~/.local/bin/stele emit --check
-</code></pre>
-<p class="docs-note"><code class="code">stele check</code> runs <a class="link" href="index.html#assertions">the six assertion classes</a> over lock vs. code and exits 1 with findings; <code class="code">stele emit --check</code> fails when committed AGENTS.md files diverge from what the lock renders.</p>
+    - run: ~/.local/bin/stele emit --check</pre>
+<p class="docs-note">What each gate catches: <a class="link" href="index.html#assertions">the assertion suite</a>.</p>
 </div>
 </section>
 
@@ -165,9 +156,8 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
 <h2 class="h2">6 · Query it</h2>
 </header>
 <div class="stack">
-<p class="docs-note">Agents and humans read the graph through <a class="link" href="index.html#query">the query verbs</a> instead of grepping docs, starting from <code class="code">stele root</code>. For MCP-capable harnesses, <code class="code">stele serve</code> exposes the query verbs and <code class="code">check</code> as tools:</p>
-<pre class="snippet"><code>{ &quot;mcpServers&quot;: { &quot;stele&quot;: { &quot;command&quot;: &quot;stele&quot;, &quot;args&quot;: [&quot;serve&quot;] } } }
-</code></pre>
+<p class="docs-note">Agents and humans read the graph through <a class="link" href="index.html#query">the query verbs</a> instead of grepping docs, starting from <code class="code">stele root</code>. An MCP harness registers <code class="code">stele serve</code>:</p>
+<pre class="snippet">{ &quot;mcpServers&quot;: { &quot;stele&quot;: { &quot;command&quot;: &quot;stele&quot;, &quot;args&quot;: [&quot;serve&quot;] } } }</pre>
 </div>
 </section>
 
@@ -177,42 +167,22 @@ stele emit    # fills each `&lt;!-- @stele --&gt;` … `&lt;!-- @end --&gt;` reg
 </header>
 <div class="stack">
 <p class="docs-note">When you&#39;re the <em>only</em> stele user on a shared repo — a work, upstream, or open-source checkout whose collaborators must never see a stele artifact — run it privately:</p>
-<pre class="snippet"><code>stele init --undercover
-</code></pre>
-<p class="docs-note">Everything the engine writes stays out of version control, analogous to <code class="code">CLAUDE.local.md</code>. Only the marker&#39;s presence selects the mode; without it every command is byte-for-byte normal.</p>
+<pre class="snippet">stele init --undercover</pre>
+<p class="docs-note">Everything the engine writes stays out of version control, as <code class="code">CLAUDE.local.md</code> does. Only the marker&#39;s presence selects the mode; without it every command is byte-for-byte normal.</p>
 <div class="table-wrap">
 <table data-table>
-<thead>
-<tr>
-<th>where</th>
-<th>what</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>graph home</td>
-<td>parent of <code class="code">git rev-parse --git-common-dir</code> — the repo root (normal checkout) or the shared bare root (grove)</td>
-</tr>
-<tr>
-<td><code class="code">&lt;home&gt;/.stele/tree/&lt;dir&gt;/AGENTS.md</code></td>
-<td>node sources — the overlay, mirroring tree paths (root node at <code class="code">.stele/tree/AGENTS.md</code>)</td>
-</tr>
-<tr>
-<td><code class="code">&lt;home&gt;/.stele/graph.lock</code> + <code class="code">.stele/index/</code></td>
-<td>the private lock and transpose indexes</td>
-</tr>
-<tr>
-<td><code class="code">&lt;work&gt;/CLAUDE.local.md</code></td>
-<td>the one materialized file — a relative <code class="code">@</code>-import of the overlay root, auto-loaded by Claude Code (SPEC <a class="link" href="spec.html#sources-and-artifacts-undercover-mode">§3.5</a>)</td>
-</tr>
-<tr>
-<td><code class="code">&lt;common-dir&gt;/info/exclude</code></td>
-<td>a managed block hiding <code class="code">/.stele/</code> and <code class="code">/CLAUDE.local.md</code>, so <code class="code">git status</code> stays clean</td>
-</tr>
+<thead><tr><th>where</th><th>what</th></tr></thead>
+<tbody>
+<tr><td>graph home</td><td>parent of <code class="code">git rev-parse --git-common-dir</code> — the repo root (normal checkout) or the shared bare root (grove)</td></tr>
+<tr><td><code class="code">&lt;home&gt;/.stele/tree/&lt;dir&gt;/AGENTS.md</code></td><td>node sources — the overlay, mirroring tree paths (root node at <code class="code">.stele/tree/AGENTS.md</code>)</td></tr>
+<tr><td><code class="code">&lt;home&gt;/.stele/graph.lock</code> + <code class="code">.stele/index/</code></td><td>the private lock and transpose indexes</td></tr>
+<tr><td><code class="code">&lt;work&gt;/CLAUDE.local.md</code></td><td>the one materialized file — a relative <code class="code">@</code>-import of the overlay root, auto-loaded by Claude Code (SPEC <a class="link" href="spec.html#sources-and-artifacts-undercover-mode">§3.5</a>)</td></tr>
+<tr><td><code class="code">&lt;common-dir&gt;/info/exclude</code></td><td>a managed block hiding <code class="code">/.stele/</code> and <code class="code">/CLAUDE.local.md</code>, so <code class="code">git status</code> stays clean</td></tr>
 </tbody></table>
 </div>
 <p class="docs-note">Author node blocks under <code class="code">.stele/tree/</code>, then <code class="code">stele build</code> + <code class="code">stele emit</code> + <code class="code">stele check</code> exactly as normal — every artifact lands at the home; queries and MCP resolve it from any worktree.</p>
-<p class="docs-note" id="undercover-mode-worktrees-share-one-graph"><strong>Worktrees share one graph.</strong> The home is the parent of the git <em>common</em> dir, so every linked worktree — and every sibling in a bare-root (grove) layout — reads the same private graph, which survives worktree churn. <code class="code">emit</code> drops a <code class="code">CLAUDE.local.md</code> in whichever worktree you run it from, and freshness measures against <em>that</em> worktree&#39;s HEAD.</p>
-<p class="docs-note" id="undercover-mode-whats-different"><strong>What&#39;s different.</strong> There&#39;s no CI story — nothing is committed for a pipeline to gate, so <code class="code">stele check</code> is yours to run locally. The degradation ladder trades its files rung for invisibility: collaborators see nothing, and your surface is CLI → MCP plus the one shim. <code class="code">emit --claude-rules</code> is unavailable (the single shim is the only materialized file). And undercover cannot coexist with a tracked shared graph — a repo already carrying a committed <code class="code">.stele/</code> or <code class="code">stele</code>-block <code class="code">AGENTS.md</code> refuses <code class="code">init --undercover</code> (exit 2); mixing the two is a v2 concern.</p>
+<p class="docs-note" id="undercover-mode-worktrees-share-one-graph"><strong>Worktrees share one graph.</strong> Every linked worktree, and every sibling in a bare-root layout, reads the same private graph, which survives worktree churn. <code class="code">emit</code> drops a <code class="code">CLAUDE.local.md</code> in whichever worktree you run it from, and freshness measures against <em>that</em> worktree&#39;s HEAD.</p>
+<p class="docs-note" id="undercover-mode-whats-different"><strong>What&#39;s different.</strong> Nothing is committed for a pipeline to gate, so <code class="code">stele check</code> is yours to run locally. The degradation ladder trades its files rung for invisibility: collaborators see nothing, and your surface is CLI → MCP plus the one shim. <code class="code">emit --claude-rules</code> is unavailable (the shim is the only materialized file). A repo already carrying a committed <code class="code">.stele/</code> or <code class="code">stele</code>-block <code class="code">AGENTS.md</code> refuses <code class="code">init --undercover</code> (exit 2); mixing the two is a v2 concern.</p>
 </div>
 </section>
 

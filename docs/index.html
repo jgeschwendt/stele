@@ -6,6 +6,7 @@
 <title>stele — docs</title>
 <link rel="stylesheet" href="https://gigantic.dev/ui/ui.css" />
 <link rel="stylesheet" href="https://gigantic.dev/ui/docs.css" />
+<script src="https://gigantic.dev/ui/theme.js"></script>
 <link rel="stylesheet" href="page.css" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23476349'/%3E%3Cpath d='M5.5 12.25V6.5a2.5 2.5 0 0 1 5 0v5.75Z' fill='white'/%3E%3Crect x='3.75' y='12.25' width='8.5' height='1.5' rx='0.5' fill='white'/%3E%3C/svg%3E" />
 </head>
@@ -13,9 +14,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <!-- Phosphor Icons (regular), MIT (c) 2023 Phosphor Icons — via jgeschwendt/ui icons/ -->
 <symbol id="ph-bank" viewBox="0 0 256 256" fill="currentColor"><path d="M24,104H48v64H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16H208V104h24a8,8,0,0,0,4.19-14.81l-104-64a8,8,0,0,0-8.38,0l-104,64A8,8,0,0,0,24,104Zm40,0H96v64H64Zm80,0v64H112V104Zm48,64H160V104h32ZM128,41.39,203.74,88H52.26ZM248,208a8,8,0,0,1-8,8H16a8,8,0,0,1,0-16H240A8,8,0,0,1,248,208Z"/></symbol>
-<symbol id="ph-circle-half" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm8,16.37a86.4,86.4,0,0,1,16,3V212.67a86.4,86.4,0,0,1-16,3Zm32,9.26a87.81,87.81,0,0,1,16,10.54V195.83a87.81,87.81,0,0,1-16,10.54ZM40,128a88.11,88.11,0,0,1,80-87.63V215.63A88.11,88.11,0,0,1,40,128Zm160,50.54V77.46a87.82,87.82,0,0,1,0,101.08Z"/></symbol>
-<symbol id="ph-moon" viewBox="0 0 256 256" fill="currentColor"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></symbol>
-<symbol id="ph-sun" viewBox="0 0 256 256" fill="currentColor"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></symbol>
 </svg>
 
 <header class="appbar">
@@ -24,17 +22,6 @@
     stele <small>· docs</small>
   </h1>
   <span class="spacer"></span>
-  <div class="segmented" role="group" aria-label="theme">
-    <button type="button" data-theme-set="light" aria-pressed="false" title="light">
-      <svg class="icon icon-sm" aria-hidden="true"><use href="#ph-sun" /></svg>light
-    </button>
-    <button type="button" data-theme-set="auto" aria-pressed="true" title="follow the system">
-      <svg class="icon icon-sm" aria-hidden="true"><use href="#ph-circle-half" /></svg>auto
-    </button>
-    <button type="button" data-theme-set="dark" aria-pressed="false" title="dark">
-      <svg class="icon icon-sm" aria-hidden="true"><use href="#ph-moon" /></svg>dark
-    </button>
-  </div>
 </header>
 
 <main class="docs-shell" data-container>
@@ -118,7 +105,6 @@
     <a class="pill" href="#notation">notation</a>
     <a class="pill" href="#assertions">assertion suite</a>
     <a class="pill" href="#query">query surface</a>
-    <a class="pill" href="#gate-spans">gate spans</a>
     <a class="pill" href="#plan">next</a>
     <a class="pill" href="#artifacts">artifacts</a>
     <a class="pill" href="guide.html">guide</a>
@@ -158,13 +144,13 @@
   <ul class="stack claims" role="list">
     <li><strong>files</strong> — emitted AGENTS.md files are complete, standard-compliant
       markdown.</li>
-    <li><strong>CLI</strong> — <code class="code">stele</code> adds verification and lazy navigation:
-      the query verbs read the committed lock, and <code class="code">check</code> holds the graph to
+    <li><strong>CLI</strong> — <code>stele</code> adds verification and lazy navigation:
+      the query verbs read the committed lock, and <code>check</code> holds the graph to
       the code.</li>
-    <li><strong>MCP</strong> — <code class="code">stele serve</code> speaks JSON-RPC 2.0 over stdio and
-      exposes the query verbs and <code class="code">check</code> as tools, each with a CLI
+    <li><strong>MCP</strong> — <code>stele serve</code> speaks JSON-RPC 2.0 over stdio and
+      exposes the query verbs and <code>check</code> as tools, each with a CLI
       equivalent.</li>
-    <li id="undercover"><strong>undercover</strong> — <code class="code">stele init --undercover</code>
+    <li id="undercover"><strong>undercover</strong> — <code>stele init --undercover</code>
       trades the files rung for invisibility, for the only stele user on a shared repo:
       <a class="link" href="guide.html#undercover-mode">the guide</a> has the layout.</li>
   </ul>
@@ -175,38 +161,38 @@
     <h2 class="h2">Notation</h2>
     <p class="docs-note">Four glyphs and an ASCII region marker. A glyph token is the glyph, one
       ASCII space, the payload — the same bytes in a comment, in
-      <code class="code">anchor:</code> and in <code class="code">decided_by:</code>, so a node file
+      <code>anchor:</code> and in <code>decided_by:</code>, so a node file
       quotes the code verbatim.</p>
   </header>
   <div class="table-wrap">
     <table data-table>
       <thead><tr><th>slot</th><th>token</th></tr></thead>
       <tbody>
-        <tr><td class="table-mono">landmark</td><td><code class="code">// ※ refund-cap</code> — survives renames and moves</td></tr>
-        <tr><td class="table-mono">claim</td><td><code class="code">// ⊨ billing/refund-cap</code> — binds a code region back to a declared claim</td></tr>
-        <tr><td class="table-mono">anchor:</td><td><code class="code">※ refund-cap</code>, or <code class="code">path#symbol</code> for a definition or markdown heading</td></tr>
-        <tr><td class="table-mono">decided_by</td><td><code class="code">§ 0007</code> — resolves against the repo's ADR directory</td></tr>
-        <tr><td class="table-mono">region</td><td><code class="code">&lt;!-- @stele [name] --&gt;</code> … <code class="code">&lt;!-- @end --&gt;</code> — name defaults to <code class="code">router</code>; one per file, no nesting</td></tr>
+        <tr><td class="table-mono">landmark</td><td><code>// ※ refund-cap</code> — survives renames and moves</td></tr>
+        <tr><td class="table-mono">claim</td><td><code>// ⊨ billing/refund-cap</code> — binds a code region back to a declared claim</td></tr>
+        <tr><td class="table-mono">anchor:</td><td><code>※ refund-cap</code>, or <code>path#symbol</code> for a definition or markdown heading</td></tr>
+        <tr><td class="table-mono">decided_by</td><td><code>§ 0007</code> — resolves against the repo's ADR directory</td></tr>
+        <tr><td class="table-mono">region</td><td><code>&lt;!-- @stele [name] --&gt;</code> … <code>&lt;!-- @end --&gt;</code> — name defaults to <code>router</code>; one per file, no nesting</td></tr>
       </tbody>
     </table>
   </div>
   <ul class="stack claims" role="list">
-    <li><strong>a non-matching glyph is prose</strong> — <code class="code">※</code> is a common
-      annotation mark in CJK comments, so <code class="code">※ 注意</code> is ignored, never an error;
+    <li><strong>a non-matching glyph is prose</strong> — <code>※</code> is a common
+      annotation mark in CJK comments, so <code>※ 注意</code> is ignored, never an error;
       a typo in a landmark a node references still fails referentially.</li>
-    <li><strong><code class="code">✻</code> is reserved for human notes</strong>, and CLI addresses stay
-      ASCII: <code class="code">stele blame billing/refund-cap</code>.</li>
+    <li><strong><code>✻</code> is reserved for human notes</strong>, and CLI addresses stay
+      ASCII: <code>stele blame billing/refund-cap</code>.</li>
   </ul>
 </section>
 
 <section class="docs-section" id="assertions" data-component="assertions">
   <header>
     <h2 class="h2">The assertion suite</h2>
-    <p class="docs-note">Six classes over lock vs. code. <code class="code">stele check</code> exits 1
-      with findings; <code class="code">--only &lt;class&gt;</code> narrows it,
-      <code class="code">--run-commands</code> executes documented commands,
-      <code class="code">--freeze</code> accepts the current structure as the baseline, and
-      <code class="code">--json</code> gives the machine envelope.</p>
+    <p class="docs-note">Six classes over lock vs. code. <code>stele check</code> exits 1
+      with findings; <code>--only &lt;class&gt;</code> narrows it,
+      <code>--run-commands</code> executes documented commands,
+      <code>--freeze</code> accepts the current structure as the baseline, and
+      <code>--json</code> gives the machine envelope.</p>
   </header>
   <div class="table-wrap">
     <table data-table>
@@ -216,12 +202,12 @@
         <tr><td class="table-mono">structural</td><td>declared dependencies the code doesn't have — and code dependencies never declared</td></tr>
         <tr><td class="table-mono">exhaustiveness</td><td>directories no node covers — unrouted context an agent can't navigate to</td></tr>
         <tr><td class="table-mono">budget</td><td>node docs exceeding their token budget</td></tr>
-        <tr><td class="table-mono">freshness</td><td>anchored code changed since the claim was last verified (<code class="code">stele blame &lt;node&gt;/&lt;slug&gt;</code> shows who and when)</td></tr>
-        <tr><td class="table-mono">liveness</td><td>documented <code class="code">commands:</code> that no longer resolve or run</td></tr>
+        <tr><td class="table-mono">freshness</td><td>anchored code changed since the claim was last verified (<code>stele blame &lt;node&gt;/&lt;slug&gt;</code> shows who and when)</td></tr>
+        <tr><td class="table-mono">liveness</td><td>documented <code>commands:</code> that no longer resolve or run</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="docs-note plan-note-after"><code class="code">stele emit --check</code> is the seventh gate:
+  <p class="docs-note plan-note-after"><code>stele emit --check</code> is the seventh gate:
     it fails when committed AGENTS.md files diverge from what the lock renders.</p>
 </section>
 
@@ -239,41 +225,24 @@ stele nodes --kind container                <span class="snippet-note"># the gra
 stele blame payments/idempotent-charges     <span class="snippet-note"># provenance of one claim</span></pre>
 </section>
 
-<section class="docs-section" id="gate-spans" data-component="gate-spans">
-  <header>
-    <h2 class="h2">Gate spans</h2>
-    <p class="docs-note">Every <code class="code">mise run check</code> is one OpenTelemetry trace through
-      <code class="code">floodgate span</code>: a <code class="code">check</code> span with each step nested under it
-      (<code class="code">fmt</code>, <code class="code">clippy</code>, <code class="code">build</code>,
-      <code class="code">stele.check</code>, <code class="code">stele.emit</code>, <code class="code">test</code>), so
-      floodgate's page shows which steps cost the time and CPU.</p>
-  </header>
-  <p class="docs-note">A step is wrapped in <code class="code">mise run span -- &lt;name&gt; [--attr k=v]… -- &lt;cmd…&gt;</code>
-    (<code class="code">.mise/tasks/span</code>): it execs <code class="code">floodgate span</code> when
-    <code class="code">floodgate</code> is on PATH, else the command after the second <code class="code">--</code>, so
-    a machine without floodgate, CI included, gates as before. <code class="code">check</code> wraps
-    <code class="code">check:steps</code>, whose four parts run in parallel; to add a step, wrap it the same way
-    inside its <code class="code">check:*</code> task, since a step left bare is time no span explains.</p>
-</section>
-
 <section class="docs-section" id="plan" data-component="plan">
   <header>
     <h2 class="h2">Next</h2>
-    <p class="docs-note">Unbuilt, in priority order. <code class="code">shift brief</code> reads this list,
+    <p class="docs-note">Unbuilt, in priority order. <code>shift brief</code> reads this list,
       and a landing that changes it edits it here.</p>
   </header>
   <ul class="stack" role="list" id="next">
-    <li>Canonical symlink containment (<code class="code">01e0602d</code>) is approved. The merge-base watermark (<code class="code">0cf49c93</code>) waits on revised options: stamping the merge-base on a branch misnames the staling commit and leaves a re-verified parser-less claim red.</li>
-    <li>Extractors: imports from Python packages outside the repo root and a Rust crate whose <code class="code">src/</code> another node owns; a fully qualified <code class="code">b_core::g()</code> with no <code class="code">use</code>; a PEP 420 namespace package (no <code class="code">__init__.py</code>) and <code class="code">from pkg import submodule</code>, which resolve to no module; TS <code class="code">export import x = require("…")</code>, which the bundled grammar parses as an error.</li>
-    <li>Liveness false errors: <code class="code">cargo +nightly fmt</code>, <code class="code">cargo --locked test</code>, <code class="code">npm run -s build</code>, mix tasks from deps such as <code class="code">phx.server</code>, commands after a newline, and subshells, <code class="code">!</code> and <code class="code">if</code>/<code class="code">for</code>/<code class="code">while</code>. The fix needs a tokenizer that understands heredocs, <code class="code">#</code> comments and <code class="code">\</code> continuations and flags that take a value, a "declares deps" test the stock <code class="code">mix new</code> comment does not match, and an owner decision on how lenient dep tasks should be.</li>
-    <li>A lock built on an unborn HEAD stamps every claim <code class="code">verified: null</code>, and freshness skips a null watermark, so the greenfield flow (init, build, first commit) is never fresh-checked. Needs a call: re-stamp on the first build with a HEAD, or report null as a finding.</li>
-    <li>A heading anchor below a node AGENTS.md's generated region records its on-disk line, so an <code class="code">emit</code> that resizes the region stales the lock just built (build → emit → commit, then <code class="code">check</code> exit 2). Needs a call: stamp heading anchors region-independently (the lock's <code class="code">file:line</code> then stops matching the file), or have <code class="code">emit</code> re-stamp.</li>
-    <li>A parser-less claim's churn count starts at the build's HEAD, so the commit that carries the re-verified edit counts against its own watermark: with <code class="code">churn_threshold = 0</code> the edit → build → commit flow always ends red, and every leash is effectively N−1. Needs a call: stamp the file's blob and count only commits that change it, or document the off-by-one.</li>
-    <li>The Linux release is a glibc-linked binary, but <code class="code">install.sh</code>, <code class="code">release.sh</code>, <code class="code">release.yaml</code> and the spec's implementation notes call it static. Needs a call: build <code class="code">*-linux-musl</code>, or reword.</li>
-    <li>Tracked-only reads the spec's §2.4 scope implies but the engine skips: a <code class="code">&lt;path&gt;#&lt;symbol&gt;</code> anchor into an untracked or gitignored file resolves, and an untracked <code class="code">.steleignore</code> applies. The gate must fold the path, count gitlinks, and exempt undercover mode, which never commits its <code class="code">.steleignore</code>: a byte-exact <code class="code">git ls-files</code> match breaks submodule anchors and <code class="code">./src/m.rs#f</code> spellings.</li>
-    <li>CommonMark context the markdown scanners miss: a <code class="code">#</code> line in indented code reads as a heading (a 4-space guard alone breaks list-nested headings), headings and fences inside <code class="code">&lt;!-- --&gt;</code> count in heading resolution, <code class="code">migrate</code> rewrites a list-nested legacy marker sample and misses a multi-line flow <code class="code">decided_by: [</code> list.</li>
-    <li><code class="code">--run-commands</code> has no timeout, so a background child holding the pipe hangs <code class="code">check</code>. This needs a SPEC knob first.</li>
-    <li>An edge case the spec leaves open: <code class="code">anchor: refund-cap</code> (no <code class="code">※</code>, no <code class="code">#</code>) builds clean, then <code class="code">check</code> reports <code class="code">0 definitions of ""</code>.</li>
+    <li>Canonical symlink containment (<code>01e0602d</code>) is approved. The merge-base watermark (<code>0cf49c93</code>) waits on revised options: stamping the merge-base on a branch misnames the staling commit and leaves a re-verified parser-less claim red.</li>
+    <li>Extractors: imports from Python packages outside the repo root and a Rust crate whose <code>src/</code> another node owns; a fully qualified <code>b_core::g()</code> with no <code>use</code>; a PEP 420 namespace package (no <code>__init__.py</code>) and <code>from pkg import submodule</code>, which resolve to no module; TS <code>export import x = require("…")</code>, which the bundled grammar parses as an error.</li>
+    <li>Liveness false errors: <code>cargo +nightly fmt</code>, <code>cargo --locked test</code>, <code>npm run -s build</code>, mix tasks from deps such as <code>phx.server</code>, commands after a newline, and subshells, <code>!</code> and <code>if</code>/<code>for</code>/<code>while</code>. The fix needs a tokenizer that understands heredocs, <code>#</code> comments and <code>\</code> continuations and flags that take a value, a "declares deps" test the stock <code>mix new</code> comment does not match, and an owner decision on how lenient dep tasks should be.</li>
+    <li>A lock built on an unborn HEAD stamps every claim <code>verified: null</code>, and freshness skips a null watermark, so the greenfield flow (init, build, first commit) is never fresh-checked. Needs a call: re-stamp on the first build with a HEAD, or report null as a finding.</li>
+    <li>A heading anchor below a node AGENTS.md's generated region records its on-disk line, so an <code>emit</code> that resizes the region stales the lock just built (build → emit → commit, then <code>check</code> exit 2). Needs a call: stamp heading anchors region-independently (the lock's <code>file:line</code> then stops matching the file), or have <code>emit</code> re-stamp.</li>
+    <li>A parser-less claim's churn count starts at the build's HEAD, so the commit that carries the re-verified edit counts against its own watermark: with <code>churn_threshold = 0</code> the edit → build → commit flow always ends red, and every leash is effectively N−1. Needs a call: stamp the file's blob and count only commits that change it, or document the off-by-one.</li>
+    <li>The Linux release is a glibc-linked binary, but <code>install.sh</code>, <code>release.sh</code>, <code>release.yaml</code> and the spec's implementation notes call it static. Needs a call: build <code>*-linux-musl</code>, or reword.</li>
+    <li>Tracked-only reads the spec's §2.4 scope implies but the engine skips: a <code>&lt;path&gt;#&lt;symbol&gt;</code> anchor into an untracked or gitignored file resolves, and an untracked <code>.steleignore</code> applies. The gate must fold the path, count gitlinks, and exempt undercover mode, which never commits its <code>.steleignore</code>: a byte-exact <code>git ls-files</code> match breaks submodule anchors and <code>./src/m.rs#f</code> spellings.</li>
+    <li>CommonMark context the markdown scanners miss: a <code>#</code> line in indented code reads as a heading (a 4-space guard alone breaks list-nested headings), headings and fences inside <code>&lt;!-- --&gt;</code> count in heading resolution, <code>migrate</code> rewrites a list-nested legacy marker sample and misses a multi-line flow <code>decided_by: [</code> list.</li>
+    <li><code>--run-commands</code> has no timeout, so a background child holding the pipe hangs <code>check</code>. This needs a SPEC knob first.</li>
+    <li>An edge case the spec leaves open: <code>anchor: refund-cap</code> (no <code>※</code>, no <code>#</code>) builds clean, then <code>check</code> reports <code>0 definitions of ""</code>.</li>
   </ul>
 </section>
 
@@ -285,7 +254,7 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
     <table data-table>
       <thead><tr><th>artifact</th><th>what it is</th></tr></thead>
       <tbody>
-        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/claims.md">research/claims.md</a></td><td>the claim ledger — every <code class="code">[Cn]</code> citation in the spec resolves here</td></tr>
+        <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/claims.md">research/claims.md</a></td><td>the claim ledger — every <code>[Cn]</code> citation in the spec resolves here</td></tr>
         <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/EXAMPLE.md">EXAMPLE.md</a></td><td>worked example on a fictional monorepo: every artifact, an agent session with token accounting, a CI failure gallery</td></tr>
         <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/tree/main/research/findings">research/findings/</a></td><td>primary-source research notes, including the prior-art sweep that positions the design</td></tr>
         <tr><td class="table-mono"><a class="link" href="https://github.com/jgeschwendt/stele/blob/main/research/report.md">research/report.md</a></td><td>the evidence base — the cited survey the design decisions trace to</td></tr>
@@ -300,28 +269,5 @@ stele blame payments/idempotent-charges     <span class="snippet-note"># provena
 </section>
 
 </main>
-
-<script>
-/* The theme contract, verbatim from jgeschwendt/ui docs.js — same localStorage
-   key, so a theme chosen on the ui pages is the theme this one opens in. */
-const THEME_KEY = "ui-theme";
-function applyTheme(mode) {
-  const root = document.documentElement;
-  if (mode === "auto") {
-    root.removeAttribute("data-theme");
-    localStorage.removeItem(THEME_KEY);
-  } else {
-    root.dataset.theme = mode;
-    localStorage.setItem(THEME_KEY, mode);
-  }
-  for (const b of document.querySelectorAll("[data-theme-set]")) {
-    b.setAttribute("aria-pressed", String(b.dataset.themeSet === mode));
-  }
-}
-for (const b of document.querySelectorAll("[data-theme-set]")) {
-  b.addEventListener("click", () => applyTheme(b.dataset.themeSet));
-}
-applyTheme(localStorage.getItem(THEME_KEY) || "auto");
-</script>
 </body>
 </html>

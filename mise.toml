@@ -5,8 +5,13 @@ rust = "stable"
 
 # The whole gate: hk's pre-push and CI run this, nothing else. Its four parts run in
 # parallel; the first failure stops the rest and fails the run.
-# Every run is one floodgate trace: `check` wraps `check:steps`, and each step is a span
-# (.mise/tasks/span): `mise run span -- <name> -- <cmd…>`.
+# Every run is one OpenTelemetry trace through `floodgate span`: `check` wraps
+# `check:steps`, and each step is a span nested under it (fmt, clippy, build, stele.check,
+# stele.emit, test), so floodgate's page shows which steps cost the time and CPU. A step
+# is wrapped in `mise run span -- <name> [--attr k=v]… -- <cmd…>` (.mise/tasks/span),
+# which execs `floodgate span` when floodgate is on PATH, else the command after the
+# second `--`: a machine without floodgate, CI included, gates plain. A new step is
+# wrapped the same way inside its `check:*` task; one left bare is time no span explains.
 [tasks.check]
 description = "the gate hk's pre-push and CI run: fmt, clippy, tests and stele check → emit --check, in parallel"
 run = "mise run span -- check -- mise run check:steps"

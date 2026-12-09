@@ -3,7 +3,7 @@
   "landmarks": {
     "decision-log": {
       "file": "docs/spec.html",
-      "line": 437,
+      "line": 438,
       "node": "/"
     },
     "refund-cap": {
@@ -33,7 +33,7 @@
           "enforced_by": null,
           "id": "decision-log",
           "kind": "invariant",
-          "resolved": "docs/spec.html:437",
+          "resolved": "docs/spec.html:438",
           "text": "docs/spec.html outranks everything here — code and examples conform to it; changing behavior means revising the spec (and its decision log) first",
           "verified": {
             "digest": null,

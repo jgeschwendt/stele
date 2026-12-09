@@ -92,7 +92,7 @@ pub(super) fn exhaustiveness(ctx: &Context<'_>) -> Result<Vec<Finding>> {
 
     // The directories that cover a subtree for §4.3: the declared location (parent of
     // the AGENTS.md) of every non-root `container`/`component` node, plus the detected
-    // ADR dir. SPEC §4.3 bullet 4 lists `adr` among the covering node kinds; the ADR index
+    // ADR dir. SPEC §4.3 bullet 2 lists `adr` among the covering node kinds; the ADR index
     // (§2.6) knows the dir, so a clean repo with a bare `adr/` (no AGENTS.md) passes. The
     // root (`""`, whatever its kind) never covers — it would swallow every directory.
     let covering: BTreeSet<String> = ctx
@@ -163,7 +163,7 @@ fn walk_dir(
     }
     // (b) a structural ancestor of such a node (a pass-through like `apps/`): covered
     // itself, but its children do NOT inherit a mapping, so descend to check each one
-    // regardless of D (§4.3 bullet 2/4).
+    // regardless of D (§4.3 bullet 2).
     if covering.iter().any(|cover| is_strict_ancestor(dir, cover)) {
         for child in scan.children_of(dir) {
             walk_dir(
